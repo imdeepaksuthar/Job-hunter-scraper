@@ -36,11 +36,11 @@ Open http://localhost:3000. Keep it open; it updates every 2 seconds.
 
 **Start a search from the page**
 
-Under **New search**, type for example `laravel jobs posted in last week in india`, tick one or more sites (LinkedIn, Naukri, Indeed, Hirist), give the list a name and press **Start search**. A new terminal window opens and runs the search. Its progress appears under **Terminals**, where **Stop** ends it (it finishes the page it is on first). Closing the terminal window also stops the search. Starting and stopping only works on the computer that runs the web page.
+Press **New search** (top right, on every page), type for example `laravel jobs posted in last week in india`, tick one or more sites (LinkedIn, Naukri, Indeed, Hirist), give the list a name and press **Start search**. A new terminal window opens and runs the search. Its progress appears on the **Searches** page, where **Stop** ends it (it finishes the page it is on first). Closing the terminal window also stops the search. Starting and stopping only works on the computer that runs the web page.
 
 **Without automatic reading**
 
-Type the search text and press **LinkedIn / Naukri / Indeed / Hirist ↗** under "Or search yourself". The site's own search opens in your browser (Hirist opens its home page). When you like a job, copy its details into **Add a job yourself**. The app finds the technologies and years of experience in the text you paste.
+In the **New search** panel, type the search text and press **LinkedIn / Naukri / Indeed / Hirist ↗** under "Or search yourself". The site's own search opens in your browser (Hirist opens its home page). When you like a job, press **Add jobs** on the Jobs page and copy its details into **Enter manually**. The app finds the technologies and years of experience in the text you paste.
 
 **Or type the command yourself** in a second terminal:
 
@@ -74,7 +74,7 @@ It saves the details to `jobs.db` first, then writes your `linkedin-links.txt` a
 
 **Optional, for links from other sites** (Naukri, Indeed, Glassdoor, company pages):
 
-- paste them on the web page under **Add job links**, or run `node add-links.js links.txt --list batch6-1`
+- paste them on the web page under **Jobs → Add jobs → Paste links**, or run `node add-links.js links.txt --list batch6-1`
 - then start one or more readers:
 
   ```
@@ -161,30 +161,25 @@ node linkedin/linkedin-jobs.js "vue.js jobs posted in last week in india" --max 
 
 ## The web page
 
-- **New search** starts a search in a new terminal window.
-- **Terminals**: one card per running terminal, with a **Stop** button for searches, showing:
-  - search text
-  - progress bar (done / total)
-  - the link being read now
-  - status (running, waiting for you, blocked, finished)
-  - last update time
+A sidebar leads to five pages; each has its own address, so refresh and Back work. The top bar on every page has a job search, the live search status and **New search**. The moon / sun button switches dark and light. Below 1024 px wide the sidebar opens from the menu button.
+
+- **Overview**: totals (each opens the matching jobs), **Apply next** (the 5 newest open jobs you have not applied to), **Needs attention** (blocked or failed searches, with the reason) and the last 5 searches.
+- **Jobs**:
+  - Quick tabs: All, Not applied, Applied, Remote, Ahmedabad.
+  - Filters: search, list, max days, location, hide closed, hide applied, **one row per job** (the same company and title from two sites shows once). Active filters show as chips; they are kept in the address.
+  - **Columns** picks the columns. Besides the default ones there are the full tech lists, Max LPA, Days Ago, Notes, List and every extra Naukri / Indeed / Hirist detail.
+  - Click a row for its details on the right: technologies by group, notes, links, **Apply** and **Applied**.
+  - **Apply** keeps the kind of link: Easy Apply, Naukri / Indeed / Hirist Apply or Company Site. After you open it the page asks "Did you apply?"; nothing is marked by itself.
+  - Salaries show as "₹7–15 LPA" only when the site gives a yearly amount; otherwise as the site wrote them. The saved value is never changed.
+  - Tick rows to mark them applied or not applied, or to export them as CSV.
+  - **Export**: a CSV of exactly the jobs shown, or the Excel file (which uses the list, max days and one-row-per-job options only).
+  - **Add jobs**: **Paste links** (queued for `node worker.js`) or **Enter manually** (link, title, company, location, date, salary, description).
+  - Rows added since your last visit show **New**.
+- **Searches**: one row per site search with status, progress, jobs added (with **Review jobs**) and last update. Running searches come first, then blocked or failed ones, then finished ones (older ones are folded away). Open a row for the full message and the terminal ID. A blocked search offers **Open in browser** and **Paste job links**; the app never tries to get around a block. Also the link queue (waiting, reading, done, failed), **Retry failed** and **Clear finished**.
 
   If a site shows a security check, the terminal gives up that link and leaves the site alone for an hour. Open such a job yourself.
-- **Jobs table** has the Batch 6 columns plus Apply and Applied:
-  - **Job title** opens the job in a new tab.
-  - **Apply ↗** opens the company apply page in a new tab (or **Easy Apply ↗** / **Open ↗** for LinkedIn).
-  - **Applied** checkbox marks the row green and remembers it. Searching again never resets it.
-  - Rows added since your last visit show **NEW**.
-- **More columns** (checkbox above the table) shows the extra details from Naukri, Indeed and Hirist. The Excel and CSV files always include them, after the usual columns.
-- **Filters:**
-  - search
-  - list (for example batch6-1)
-  - max days old (for example 15)
-  - Remote / Ahmedabad
-  - hide closed, hide applied
-  - **One row per job**: the same company and title found on two sites shows once.
-- **Clear all records** deletes every job in every list (including Applied marks), the link queue and `linkedin-links.txt` / `.json`, after you confirm. It cannot be undone, so download the Excel first if you want a copy. Stop running searches before using it. Files made with `--out` are kept.
-- **Download Excel (Batch 6 layout)** gives an `.xlsx` with clickable job and apply links, a frozen header and filter buttons. Closed rows are grey and applied rows are green. It uses the filters you have set (list, max days).
+- **Lists**: every list with its jobs, applied count and latest activity. Click one to see its jobs.
+- **Data & export**: **Download Excel (Batch 6 layout)** gives an `.xlsx` with clickable job and apply links, a frozen header and filter buttons; closed rows are grey and applied rows green. **Download CSV** gives the same as CSV. Both use the list, max days and one-row-per-job options on that page. **Clear all records** (danger zone) deletes every job in every list (including Applied marks), the link queue and `linkedin-links.txt` / `.json` after you type DELETE. It cannot be undone, so download a copy first. Stop running searches before using it. Files made with `--out` are kept.
 
 ## Final sheet from the terminal
 
@@ -237,7 +232,7 @@ config.js            settings: waiting times, jobs per run, extra technologies
 worker.js            reads queued links from any site (run several)
 add-links.js         adds links to the queue (also: require('./add-links').addLinks(urls, list))
 server.js            web page + API (no extra packages)
-public/              React page (React loads from esm.sh, so the browser needs internet)
+public/              the web page: app.js (shell) and js/ (one file per page; React loads from esm.sh, so the browser needs internet)
 export-sheet.js      Batch-6 Excel / CSV
 import-json.js       loads an earlier table
 lib/                 shared: database, waiting times, technologies, company pages, parsing, Excel writer

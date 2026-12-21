@@ -1,0 +1,26 @@
+{
+  "name": "job-hunter",
+  "version": "1.0.0",
+  "description": "LinkedIn search + job detail reader for many terminals, with a React page and a Batch-6 Excel export.",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "web": "node server.js",
+    "search": "node linkedin/linkedin-jobs.js",
+    "naukri": "node naukri/naukri-jobs.js",
+    "indeed": "node indeed/indeed-jobs.js",
+    "hirist": "node hirist/hirist-jobs.js",
+    "worker": "node worker.js",
+    "add": "node add-links.js",
+    "export": "node export-sheet.js",
+    "test": "node test/run.js && node test/naukri.js && node test/indeed.js && node test/hirist.js && node test/pace.js && node test/start-search.js && node test/by-hand.js"
+  },
+  "dependencies": {
+    "puppeteer": "^23.0.0"
+  },
+  "allowScripts": {
+    "puppeteer@23.11.1": true
+  }
+}

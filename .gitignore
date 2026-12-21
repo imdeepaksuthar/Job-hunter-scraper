@@ -1,0 +1,23 @@
+node_modules/
+
+# saved jobs and links (your own data)
+jobs.db*
+*.db
+*.db-shm
+*.db-wal
+linkedin-links*.txt
+linkedin-links*.json
+*-export.json
+*.xlsx
+*.csv
+*.lock
+*.tmp
+
+# browser sign-ins: never upload
+linkedin-profile/
+chrome-profiles/
+
+# private notes and settings
+*-master-prompt.md
+.env*
+.claude/

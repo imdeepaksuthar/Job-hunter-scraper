@@ -1,0 +1,262 @@
+# Job Hunter
+
+Searches LinkedIn, Naukri, Indeed and Hirist and reads each job's details.
+It saves everything into one shared database, shows live progress and the job table
+on a React page, and exports a Batch-6 style Excel sheet.
+
+```
+search-jobs.js  ─► starts one search per site flag: --linkedin --naukri --indeed --hirist
+
+linkedin-jobs.js  ─┐  (search; reads details on the job page it already opens)
+naukri-jobs.js    ─┤  (search; reads the Naukri job page and the company page)
+indeed-jobs.js    ─┤  (search; reads the results list, then job pages if Indeed allows it)
+hirist-jobs.js    ─┤  (search; reads Hirist's job details)
+worker.js  ×N     ─┼──►  jobs.db  ──►  server.js  ──►  React page (localhost:3000)
+add-links.js      ─┘     (shared)                       └► Excel / CSV in the Batch 6 layout
+```
+
+## Setup (once)
+
+1. Install **Node.js 22.13 or newer**. The shared database uses Node's built-in SQLite, so no database to install. Check your version with `node -v`.
+2. In this folder, run:
+
+   ```
+   npm install
+   ```
+
+## Daily use
+
+**Terminal 1: the web page**
+
+```
+npm run web
+```
+
+Open http://localhost:3000. Keep it open; it updates every 2 seconds.
+
+**Start a search from the page**
+
+Under **New search**, type for example `laravel jobs posted in last week in india`, tick one or more sites (LinkedIn, Naukri, Indeed, Hirist), give the list a name and press **Start search**. A new terminal window opens and runs the search. Its progress appears under **Terminals**, where **Stop** ends it (it finishes the page it is on first). Closing the terminal window also stops the search. Starting and stopping only works on the computer that runs the web page.
+
+**Without automatic reading**
+
+Type the search text and press **LinkedIn / Naukri / Indeed / Hirist ↗** under "Or search yourself". The site's own search opens in your browser (Hirist opens its home page). When you like a job, copy its details into **Add a job yourself**. The app finds the technologies and years of experience in the text you paste.
+
+**Or type the command yourself** in a second terminal:
+
+```
+node search-jobs.js "laravel jobs posted in last week in india" --linkedin --list batch7
+node search-jobs.js "laravel jobs posted in last week in india" --naukri --list batch7
+node search-jobs.js "laravel jobs posted in last week in india" --indeed --list batch7
+node search-jobs.js "laravel jobs posted in last week in india" --hirist --list batch7
+node search-jobs.js "laravel jobs posted in last week in india" --linkedin --naukri --indeed --hirist --list batch7
+```
+
+`--max 20` stops after 20 jobs **per site**. `--headless` hides the Chrome window for LinkedIn and Hirist. Naukri refuses a hidden window.
+
+**Several terminals:** run the command again in another terminal with another search. See **Speed and limits** below.
+
+**Or start the LinkedIn script directly:**
+
+```
+node linkedin/linkedin-jobs.js "vue.js jobs posted in last week in india" --list batch6-1
+node linkedin/linkedin-jobs.js "laravel developer jobs posted in last 3 days in ahmedabad" --list batch6-1
+node linkedin/linkedin-jobs.js "mern stack jobs posted in last week in india" --list batch6-1 --max 50
+```
+
+Each job page is opened once, as before. On that same visit the script now also reads:
+
+- title, company, location, posted date
+- experience, salary
+- tech, split into frontend / backend / tools
+
+It saves the details to `jobs.db` first, then writes your `linkedin-links.txt` as before. It never signs in to LinkedIn, so for company-site jobs you get the LinkedIn job link: open it in your own browser and click Apply.
+
+**Optional, for links from other sites** (Naukri, Indeed, Glassdoor, company pages):
+
+- paste them on the web page under **Add job links**, or run `node add-links.js links.txt --list batch6-1`
+- then start one or more readers:
+
+  ```
+  node worker.js
+  node worker.js      (in another terminal: they share the queue)
+  ```
+
+  Workers never take the same link. They also share the wait time per site:
+
+  | Site | Wait between pages |
+  |---|---|
+  | Glassdoor | 25 s |
+  | LinkedIn | 6 s |
+  | Indeed | 5 s |
+  | others | 3 s |
+
+To also read the company-site pages your search script found:
+
+```
+node add-links.js linkedin-links.txt --external --watch
+```
+
+## Naukri
+
+`naukri/naukri-jobs.js` (started by `--naukri`) opens each job on Naukri and saves the usual columns plus openings, applicants, key skills, role, industry, education and more.
+
+- **Where you apply:** **Naukri Apply ↗** opens the job on Naukri. **Company Site ↗** opens the company's own page.
+- **Company pages** are opened too, only to read them. What they say goes into the "External ..." columns. A salary or experience missing on Naukri is filled in from there only when the page is clearly about the same job. `--no-external` skips company pages.
+- **Repeat searches** skip jobs already in the table and read only new ones.
+- **Job age:** Naukri only offers 1, 3, 7, 15 and 30 days, so "last 5 days" becomes 7.
+- **If Naukri refuses or shows a security check**, the run stops and keeps what it saved. Wait before trying again.
+- Settings (jobs per run, waiting time, extra technologies) are in `config.js`.
+
+## Indeed
+
+`indeed/indeed-jobs.js` (started by `--indeed`) searches in.indeed.com.
+
+- **Expect it to be refused often.** Indeed detects automated browsers and shows a security check or a sign-in page. The run then stops and keeps what it saved. It does not try to get around the check. Wait a good while before trying again.
+- **Jobs from the results list are saved first:** title, company, city, pay, date and whether it is an Indeed Apply job. If Indeed then refuses the job pages, these rows stay, with the note "From the results list only". The next run tries to read them in full.
+- **Pay:** Indeed sometimes labels monthly pay as yearly. Such rows get "suspect: likely monthly" under **Salary Flag** and no Max LPA.
+- About 15 jobs per run (one results page). `maxPages` in `config.js` raises it, but reading further pages has not been confirmed to work.
+
+## Hirist
+
+`hirist/hirist-jobs.js` (started by `--hirist`) searches hirist.tech, a job board for IT jobs.
+
+- **Fewer jobs than Naukri:** a search for one technology often finds 5 to 25.
+- **"developer" and "programmer" are left out of the search** when another word remains, because Hirist would otherwise return every developer job.
+- **Place** is checked by this script. A search in Ahmedabad also keeps jobs marked "Anywhere in India".
+- **Age:** 30 days when your search text does not give one (`days` in `config.js`).
+- **More words:** `keywords: ['php', 'codeigniter']` in `config.js` are searched every time as well.
+- You apply on Hirist itself. If a job ever has a company link, it shows **Company Site ↗** and that page is read too.
+
+## Speed and limits
+
+All terminals share **one waiting time per site**. With 5 terminals open, LinkedIn still gets one page every 8–15 seconds in total, not five. More terminals means more searches side by side, not faster reading.
+
+| Site | Wait between pages, all terminals together | About |
+|---|---|---|
+| LinkedIn | 8–15 s | 300 pages an hour |
+| Naukri | 3–7 s | 700 pages an hour |
+| Indeed | 4–9 s | stops itself when refused |
+| Hirist | 10–15 s | 290 requests an hour |
+
+- Each site has its own wait, so searching several at once slows none of them down.
+- When LinkedIn says "too many requests", **every** terminal pauses for 1 minute, then 2. After the third time that search stops.
+- The sites do not publish their limits, so no waiting time is a guarantee. If you are still blocked, raise `delayMs` in `config.js` and restart the searches.
+- The web page only reads `jobs.db`. Keeping it open, or open in several tabs, sends nothing to the job sites.
+
+## On a Linux cloud server
+
+```
+npm install
+npx puppeteer browsers install chrome
+node linkedin/linkedin-jobs.js "vue.js jobs posted in last week in india" --max 30
+```
+
+- Without a screen, the search script runs Chrome without a window by itself. `worker.js` needs `--headless`.
+- Chrome needs some system libraries. If it reports a missing `.so` file, see https://pptr.dev/troubleshooting.
+- Run it as a normal user, not root. If Chrome still reports a sandbox error, add `--no-sandbox` (less secure).
+- Do not upload `linkedin-profile` or `chrome-profiles`: they can hold signed-in sessions.
+- The web page has no password, so do not open port 3000 to the internet. From your PC, run `ssh -L 3000:localhost:3000 user@server`, then open http://localhost:3000.
+- LinkedIn may limit a server's address sooner than a home one. If the script says it is blocked, wait.
+
+## The web page
+
+- **New search** starts a search in a new terminal window.
+- **Terminals**: one card per running terminal, with a **Stop** button for searches, showing:
+  - search text
+  - progress bar (done / total)
+  - the link being read now
+  - status (running, waiting for you, blocked, finished)
+  - last update time
+
+  If a site shows a security check, the terminal gives up that link and leaves the site alone for an hour. Open such a job yourself.
+- **Jobs table** has the Batch 6 columns plus Apply and Applied:
+  - **Job title** opens the job in a new tab.
+  - **Apply ↗** opens the company apply page in a new tab (or **Easy Apply ↗** / **Open ↗** for LinkedIn).
+  - **Applied** checkbox marks the row green and remembers it. Searching again never resets it.
+  - Rows added since your last visit show **NEW**.
+- **More columns** (checkbox above the table) shows the extra details from Naukri, Indeed and Hirist. The Excel and CSV files always include them, after the usual columns.
+- **Filters:**
+  - search
+  - list (for example batch6-1)
+  - max days old (for example 15)
+  - Remote / Ahmedabad
+  - hide closed, hide applied
+  - **One row per job**: the same company and title found on two sites shows once.
+- **Clear all records** deletes every job in every list (including Applied marks), the link queue and `linkedin-links.txt` / `.json`, after you confirm. It cannot be undone, so download the Excel first if you want a copy. Stop running searches before using it. Files made with `--out` are kept.
+- **Download Excel (Batch 6 layout)** gives an `.xlsx` with clickable job and apply links, a frozen header and filter buttons. Closed rows are grey and applied rows are green. It uses the filters you have set (list, max days).
+
+## Final sheet from the terminal
+
+```
+node export-sheet.js --list batch6-1              -> batch6-1.xlsx
+node export-sheet.js --list batch6-1 --max-days 15 --csv
+```
+
+## Your earlier Batch 6 list
+
+```
+node import-json.js batch6-export.json --list batch6 --as-of 2026-12-07
+```
+
+This loads the 305 jobs from the Batch 6 sheet. `--as-of` tells it the day those "Days Ago" numbers were counted, so ages stay right today.
+
+After that, new searches skip jobs that are already there. Choose **All lists** with **One row per job** on the page, or run `node export-sheet.js` without `--list`, to get Batch 6 and the new jobs combined with duplicates removed (your "batch6-1").
+
+## What changed in linkedin-jobs.js
+
+Everything else works as before (same text file, same lock file):
+
+- `readApplyType` became `readApplyTypeAndDetails`: the same page visit now also reads the job details.
+- Details are saved to `jobs.db` before the text file.
+- Jobs saved by the old version get their details read on the next run.
+- New options `--list name` and `--no-sandbox`.
+- `--login` was removed: the script reads only public pages.
+- Progress is reported to the web page.
+
+Your original script is kept as `linkedin/linkedin-jobs.original.js`.
+
+## Files
+
+```
+search-jobs.js       one command: --linkedin --naukri --indeed --hirist
+linkedin/
+  linkedin-jobs.js           your search script + details
+  linkedin-jobs.original.js  your script before the changes
+  slow-down.js               slows down LinkedIn searches that are already running
+naukri/
+  naukri-jobs.js             Naukri search + details
+  naukri-pages.js            reads Naukri pages
+indeed/
+  indeed-jobs.js             Indeed search
+  indeed-pages.js            reads Indeed pages
+hirist/
+  hirist-jobs.js             Hirist search
+  hirist-api.js              reads Hirist's job data
+config.js            settings: waiting times, jobs per run, extra technologies
+worker.js            reads queued links from any site (run several)
+add-links.js         adds links to the queue (also: require('./add-links').addLinks(urls, list))
+server.js            web page + API (no extra packages)
+public/              React page (React loads from esm.sh, so the browser needs internet)
+export-sheet.js      Batch-6 Excel / CSV
+import-json.js       loads an earlier table
+lib/                 shared: database, waiting times, technologies, company pages, parsing, Excel writer
+test/                npm test (no browser needed)
+```
+
+## Limits
+
+- Tech, experience and salary are found by scanning the page text. Add names to `lib/parse.js` if something you care about is missed.
+- LinkedIn, Glassdoor and Indeed limit fast reading. Keep the waits.
+- The web page opens only on the computer that runs it, not from other devices on the network.
+
+## Rules of the job sites (checked 22 December 2026, not legal advice)
+
+Automatic searching (the check boxes, `search-jobs.js` and `worker.js` on these sites) goes against the sites' own rules, also for personal use:
+
+- **LinkedIn**: user agreement 8.2 and robots.txt forbid all automated access without permission.
+- **Naukri**: its terms list automated crawling and scraping as not allowed.
+- **Indeed**: needs written permission; robots.txt also closes the job pages (`/viewjob`) and `/applystart`.
+- **Hirist**: its terms say robots are kept out and copying needs permission; robots.txt asks for 10 seconds between pages.
+
+Searching yourself in your browser and **Add a job yourself** do not read these sites automatically. Job alert emails from the sites are another good way. Do not sell, publish or share the saved data.

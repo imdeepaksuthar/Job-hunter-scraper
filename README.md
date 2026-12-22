@@ -38,6 +38,8 @@ Open http://localhost:3000. Keep it open; it updates every 2 seconds.
 
 Press **New search** (top right, on every page), type for example `laravel jobs posted in last week in india`, tick one or more sites (LinkedIn, Naukri, Indeed, Hirist), give the list a name and press **Start search**. A new terminal window opens and runs the search. Its progress appears on the **Searches** page, where **Stop** ends it (it finishes the page it is on first). Closing the terminal window also stops the search. Starting and stopping only works on the computer that runs the web page.
 
+Instead of typing it all, you can build the search text in the same panel: click skills under **Tech stack** (the list you keep in **Settings → Tech stack**, in your order; **Manage in Settings** takes you there), type a **Location**, and choose **Posted within** (any time, or the last 24 hours, 3, 7, 15 or 30 days: the periods Naukri offers, so every site uses the same one). The search text updates as you click and is exactly what is searched; you can still edit it by hand.
+
 **Without automatic reading**
 
 In the **New search** panel, type the search text and press **LinkedIn / Naukri / Indeed / Hirist ↗** under "Or search yourself". The site's own search opens in your browser (Hirist opens its home page). When you like a job, press **Add jobs** on the Jobs page and copy its details into **Enter manually**. The app finds the technologies and years of experience in the text you paste.
@@ -141,7 +143,7 @@ All terminals share **one waiting time per site**. With 5 terminals open, Linked
 
 - Each site has its own wait, so searching several at once slows none of them down.
 - When LinkedIn says "too many requests", **every** terminal pauses for 1 minute, then 2. After the third time that search stops.
-- The sites do not publish their limits, so no waiting time is a guarantee. If you are still blocked, raise `delayMs` in `config.js` and restart the searches.
+- The sites do not publish their limits, so no waiting time is a guarantee. If you are still blocked, make the site slower in **Settings → Search speed** (or raise `delayMs` in `config.js`) and start the search again.
 - The web page only reads `jobs.db`. Keeping it open, or open in several tabs, sends nothing to the job sites.
 
 ## On a Linux cloud server
@@ -161,7 +163,7 @@ node linkedin/linkedin-jobs.js "vue.js jobs posted in last week in india" --max 
 
 ## The web page
 
-A sidebar leads to five pages; each has its own address, so refresh and Back work. The top bar on every page has a job search, the live search status and **New search**. The moon / sun button switches dark and light. Below 1024 px wide the sidebar opens from the menu button.
+A sidebar leads to six pages; each has its own address, so refresh and Back work. The top bar on every page has a job search, the live search status and **New search**. The moon / sun button switches dark and light. Below 1024 px wide the sidebar opens from the menu button.
 
 - **Overview**: totals (each opens the matching jobs), **Apply next** (the 5 newest open jobs you have not applied to), **Needs attention** (blocked or failed searches, with the reason) and the last 5 searches.
 - **Jobs**:
@@ -175,11 +177,20 @@ A sidebar leads to five pages; each has its own address, so refresh and Back wor
   - **Export**: a CSV of exactly the jobs shown, or the Excel file (which uses the list, max days and one-row-per-job options only).
   - **Add jobs**: **Paste links** (queued for `node worker.js`) or **Enter manually** (link, title, company, location, date, salary, description).
   - Rows added since your last visit show **New**.
+  - **Delete** a job with the bin button on its row, **Delete selected** for ticked rows, or **Delete** in its details. A box asks first. A later search can save the job again if the site still lists it.
+  - Skills from your Settings keywords are shown first and highlighted in each job's tags.
 - **Searches**: one row per site search with status, progress, jobs added (with **Review jobs**) and last update. Running searches come first, then blocked or failed ones, then finished ones (older ones are folded away). Open a row for the full message and the terminal ID. A blocked search offers **Open in browser** and **Paste job links**; the app never tries to get around a block. Also the link queue (waiting, reading, done, failed), **Retry failed** and **Clear finished**.
 
   If a site shows a security check, the terminal gives up that link and leaves the site alone for an hour. Open such a job yourself.
 - **Lists**: every list with its jobs, applied count and latest activity. Click one to see its jobs.
-- **Data & export**: **Download Excel (Batch 6 layout)** gives an `.xlsx` with clickable job and apply links, a frozen header and filter buttons; closed rows are grey and applied rows green. **Download CSV** gives the same as CSV. Both use the list, max days and one-row-per-job options on that page. **Clear all records** (danger zone) deletes every job in every list (including Applied marks), the link queue and `linkedin-links.txt` / `.json` after you type DELETE. It cannot be undone, so download a copy first. Stop running searches before using it. Files made with `--out` are kept.
+- **Data & export**: **Download Excel (Batch 6 layout)** gives an `.xlsx` with clickable job and apply links, a frozen header and filter buttons; closed rows are grey and applied rows green. **Download CSV** gives the same as CSV. Both use the list, max days and one-row-per-job options on that page. **Clear all records** (danger zone) deletes every job in every list (including Applied marks), the link queue and `linkedin-links.txt` / `.json` after you type DELETE. It cannot be undone, so download a copy first. Stop running searches before using it. Files made with `--out` are kept, and so are your Settings.
+- **Settings**: your own details, kept for when you apply by hand:
+  - **Personal details**: name, email, phone, city, current title and company, experience, notice period, current and expected CTC, LinkedIn and GitHub links, a short summary. **Save changes** (or Ctrl+S) saves them; **Discard** goes back.
+  - **Job keywords**: your **Tech stack** (add, rename by clicking a skill, delete with ×; after **Save changes** it is the list of skills in **New search** and is highlighted on the Jobs page), saved searches (one-click choices in **New search**), preferred locations (suggested for Location in **New search**), work mode, and the sites ticked in **New search** the first time.
+  - **Search speed**: for each site, the wait between two pages (picked at random between your two numbers) and how many result pages one run opens. Empty boxes use `config.js`, which is also the fastest allowed: you can make a site slower or open fewer pages, never faster. Searches started after **Save changes** use it, and each one prints its speed first (for example `Naukri speed: waits 10–20 s between pages, at most 5 result pages per run (from Settings)`). **Use defaults** goes back to `config.js`.
+  - **Resume**: a PDF or Word file up to 5 MB, saved as soon as you upload it. View, download, replace or remove it.
+
+  All of it stays in `jobs.db` on your computer (not uploaded to GitHub). Nothing is sent to a job site; searches read only your Search speed. Only this computer can open it, through http://localhost. After updating, restart the web page once (Ctrl+C, then `npm run web`) so the server has the new Settings addresses.
 
 ## Final sheet from the terminal
 
@@ -232,6 +243,8 @@ config.js            settings: waiting times, jobs per run, extra technologies
 worker.js            reads queued links from any site (run several)
 add-links.js         adds links to the queue (also: require('./add-links').addLinks(urls, list))
 server.js            web page + API (no extra packages)
+lib/profile.js       your Settings and resume (stored in jobs.db)
+lib/speed.js         Search speed from Settings, applied on top of config.js (never faster)
 public/              the web page: app.js (shell) and js/ (one file per page; React loads from esm.sh, so the browser needs internet)
 export-sheet.js      Batch-6 Excel / CSV
 import-json.js       loads an earlier table

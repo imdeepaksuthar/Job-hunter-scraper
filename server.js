@@ -8,6 +8,7 @@ const db = require('./lib/db');
 const sheet = require('./lib/sheet');
 const { onlyThisComputer, startSearch } = require('./lib/start-search');
 const { searchAddress, addJob } = require('./lib/by-hand');
+const profile = require('./lib/profile');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -22,6 +23,15 @@ const readBody = (req) => new Promise((resolve, reject) => {
   req.on('data', (c) => { data += c; if (data.length > 5e6) req.destroy(); });
   req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch (e) { reject(e); } });
 });
+
+// The raw bytes of an upload (the resume), at most max bytes.
+const readBytes = (req, max) => new Promise((resolve, reject) => {
+  const parts = []; let size = 0;
+  req.on('data', (c) => { size += c.length; if (size <= max) parts.push(c); }); // past the limit the rest is read and dropped, so the answer still arrives
+  req.on('end', () => (size > max ? reject(Object.assign(new Error('The file is larger than 5 MB.'), { status: 413 })) : resolve(Buffer.concat(parts))));
+  req.on('error', reject);
+});
+const jsonOnly = (req) => { if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw Object.assign(new Error('JSON only'), { status: 415 }); };
 
 function exportRows(q) {
   return sheet.prepare(db.listJobs(), {
@@ -56,6 +66,10 @@ const routes = {
     return { ok: true, ...db.clearAll() };
   },
   'POST /api/clear-workers': () => { db.clearFinishedWorkers(); return { ok: true }; },
+  // Settings: only on this computer through http://localhost
+  'GET /api/profile': (b, req) => { profile.onlyHere(req); return profile.getProfile(); },
+  'POST /api/profile': (b, req) => { profile.onlyHere(req); jsonOnly(req); return profile.saveProfile(b); },
+  'POST /api/resume/delete': (b, req) => { profile.onlyHere(req); jsonOnly(req); return profile.deleteResume(); },
 };
 
 const handler = async (req, res) => {
@@ -70,6 +84,20 @@ const handler = async (req, res) => {
       const name = (url.searchParams.get('list') || 'jobs').replace(/[^\w.-]+/g, '_');
       return send(res, 200, sheet.toCsv(exportRows(url.searchParams)), 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="${name}.csv"` });
     }
+    if (url.pathname === '/api/resume' && req.method === 'GET') {
+      profile.onlyHere(req);
+      const f = profile.getResumeFile();
+      if (!f) return send(res, 404, { error: 'No resume saved yet.' });
+      const how = url.searchParams.get('download') === '1' || f.mime !== 'application/pdf' ? 'attachment' : 'inline';
+      return send(res, 200, f.data, f.mime, { 'Content-Disposition': `${how}; filename="${f.name.replace(/[^\w.-]+/g, '_')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'X-Content-Type-Options': 'nosniff' });
+    }
+    if (url.pathname === '/api/resume' && req.method === 'POST') {
+      profile.onlyHere(req);
+      // A custom header: other websites cannot send it without this server's permission, so they cannot upload here.
+      if (!req.headers['x-file-name']) throw Object.assign(new Error('Missing file name'), { status: 400 });
+      let name = ''; try { name = decodeURIComponent(req.headers['x-file-name']); } catch { name = 'resume'; }
+      return send(res, 200, profile.saveResume(name, await readBytes(req, profile.MAX_RESUME)));
+    }
     if (req.method === 'GET' && url.pathname.startsWith('/open/')) return send(res, 302, '', 'text/plain', { Location: searchAddress(url.pathname.slice(6), url.searchParams.get('q')), 'Referrer-Policy': 'no-referrer' });
     const route = routes[`${req.method} ${url.pathname}`];
     if (route) return send(res, 200, await route(req.method === 'POST' ? await readBody(req) : {}, req));
@@ -78,7 +106,7 @@ const handler = async (req, res) => {
     if (file.startsWith(PUBLIC) && fs.existsSync(file) && fs.statSync(file).isFile()) return send(res, 200, fs.readFileSync(file), TYPES[path.extname(file)] || 'application/octet-stream');
     send(res, 404, { error: 'not found' });
   } catch (e) {
-    send(res, e.status || 500, { error: e.message });
+    send(res, e.status || 500, { error: e.message, ...(e.fields ? { fields: e.fields } : {}) });
   }
 };
 

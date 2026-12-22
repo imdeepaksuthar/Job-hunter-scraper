@@ -1,5 +1,5 @@
 // Adding jobs yourself: paste links for the worker, or type one in. Shown as a panel on the Jobs page.
-import { html, useState, useRef, useEffect, api, errorText, LS, toast, copyText, trapTab, Icon } from './lib.js';
+import { html, useState, useRef, useEffect, api, errorText, LS, toast, copyText, trapTab, Icon, BusyText } from './lib.js';
 
 // ---------- Add jobs ----------
 
@@ -31,7 +31,7 @@ function PasteLinks({ lists, onAdded }) {
       ${error ? html`<div id="pl-err" className="field-error" role="alert">${error}</div>` : null}</div>
     <div className="grid2"><div className="field"><label htmlFor="pl-list">List name</label><input id="pl-list" type="text" list="pl-lists" value=${list} onInput=${(e) => setList(e.target.value)} placeholder="batch8" />
       <datalist id="pl-lists">${Object.keys(lists).map((l) => html`<option key=${l} value=${l} />`)}</datalist></div></div>
-    <div className="row"><button type="submit" className="btn btn-primary" disabled=${busy}>${busy ? 'Adding…' : 'Add to queue'}</button>${links.length ? html`<span className="help num">${links.length} link${links.length === 1 ? '' : 's'}</span>` : null}</div>
+    <div className="row"><button type="submit" className="btn btn-primary" disabled=${busy}><${BusyText} busy=${busy} label="Adding…">Add to queue</${BusyText}></button>${links.length ? html`<span className="help num">${links.length} link${links.length === 1 ? '' : 's'}</span>` : null}</div>
     ${result ? html`<div className="result" role="status">
       <p><b className="num">${result.added.length}</b> queued${result.skipped.length ? html`, <b className="num">${result.skipped.length}</b> skipped (${[...new Set(result.skipped.map((s) => s.why))].join(', ')})` : null}.</p>
       ${result.added.length ? html`<p className="small">Read them by running this in a terminal, in the project folder:</p>
@@ -90,7 +90,7 @@ function EnterManually({ lists, onAdded }) {
         <div id="mj-description-help" className="help">Paste the job text. Technologies and years of experience are found in it.</div></div>
     </div>
     ${formError ? html`<div className="alert bad" role="alert">${formError}</div>` : null}
-    <div className="row"><button type="submit" className="btn btn-primary" disabled=${busy}>${busy ? 'Saving…' : 'Save job'}</button><span className="help"><span aria-hidden="true">*</span> required</span></div>
+    <div className="row"><button type="submit" className="btn btn-primary" disabled=${busy}><${BusyText} busy=${busy} label="Saving…">Save job</${BusyText}></button><span className="help"><span aria-hidden="true">*</span> required</span></div>
     ${saved ? html`<div className="result" role="status">Saved “${saved.title}”. <a href=${`#/jobs?open=${encodeURIComponent(saved.key)}&closed=1&dupes=1`}>Open it in Jobs</a></div>` : null}
   </form>`;
 }

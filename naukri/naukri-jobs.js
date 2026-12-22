@@ -93,6 +93,7 @@ async function main() {
   const q = parseQuery(opts.query);
   if (!q.keywords) throw new Error('Say which job to search for, for example "laravel developer jobs in india"');
   const age = N.jobAge(q.seconds);
+  console.log(require('../lib/speed').describe('naukri'));
   console.log(`Keywords: ${q.keywords} | Location: ${q.location || '(any)'} | Posted: ${age ? `last ${age} day${age > 1 ? 's' : ''}` : 'any time'}`);
 
   const browser = await puppeteer.launch({ headless: opts.headless, defaultViewport: { width: 1280, height: 900 }, args: opts.noSandbox ? ['--no-sandbox'] : [] });

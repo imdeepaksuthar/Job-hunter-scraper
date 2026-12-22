@@ -330,6 +330,7 @@ async function main() {
     process.exit(1);
   }
   const q = parseQuery(opts.query);
+  console.log(require('../lib/speed').describe('linkedin'));
   console.log(`Keywords: ${q.keywords || '(any)'} | Location: ${q.location || '(any)'} | Posted: ${q.seconds ? `last ${q.seconds / 3600} hours` : 'any time'}`);
 
   const browser = await launch(opts);

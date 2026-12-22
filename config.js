@@ -1,4 +1,6 @@
 // Settings you may want to change. Keywords, location and age come from the search text itself.
+// The waits and page limits below are the defaults and the fastest allowed: Settings → Search speed on the
+// web page can make a site wait longer or open fewer pages (never faster). Searches read both when they start.
 module.exports = {
   linkedin: {
     delayMs: [8000, 15000], // random wait between two LinkedIn pages, shared by all terminals
@@ -27,3 +29,6 @@ module.exports = {
   // Text with a capital letter is matched exactly as written; the rest in any case.
   extraTech: { frontend: {}, backend: {}, tools: {} },
 };
+
+// Your Search speed from Settings (stored in jobs.db), applied on top of the values above.
+require('./lib/speed').apply(module.exports);

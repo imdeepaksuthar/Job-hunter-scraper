@@ -29,7 +29,7 @@ export const LS = {
 // ---------- pages and addresses: #/jobs?list=batch8 ----------
 
 export const PAGES = [
-  ['overview', 'Overview'], ['jobs', 'Jobs'], ['searches', 'Searches'], ['lists', 'Lists'], ['data', 'Data & export'],
+  ['overview', 'Overview'], ['jobs', 'Jobs'], ['searches', 'Searches'], ['lists', 'Lists'], ['data', 'Data & export'], ['settings', 'Settings'],
 ];
 export function parseHash() {
   const [path, qs = ''] = location.hash.replace(/^#\/?/, '').split('?');
@@ -230,6 +230,10 @@ const P = {
   chevron: 'M6 8l4 4 4-4',
   copy: 'M7 7h9v9H7zM4 13V4h9',
   columns: 'M3 4h14v12H3zM8 4v12M13 4v12',
+  settings: 'M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4',
+  lock: 'M5 9h10v8H5zM7 9V6.5a3 3 0 0 1 6 0V9',
+  check: 'M4.5 10.5l3.5 3.5 7.5-8',
+  warn: 'M10 3.5l7.5 13h-15zM10 8.5v3.5M10 14.5v.01',
   trash: 'M4 6h12M8 6V4h4v2M5.5 6l.8 10h7.4l.8-10M8.5 9v4.5M11.5 9v4.5',
 };
 export const Icon = ({ name, size = 16, label }) => html`<svg className="icon" width=${size} height=${size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden=${label ? undefined : 'true'} role=${label ? 'img' : undefined} aria-label=${label}><path d=${P[name]} /></svg>`;
@@ -250,10 +254,19 @@ export function ConfirmDialog({ title, children, confirmLabel, busyLabel, busy, 
       ${error ? html`<div className="alert bad" role="alert">${error}</div>` : null}
       <div className="dialog-actions">
         <button ref=${cancelBtn} type="button" className="btn" onClick=${onCancel} disabled=${busy}>Cancel</button>
-        <button type="button" className="btn btn-danger-solid" onClick=${onConfirm} disabled=${busy}>${busy ? busyLabel || 'Working…' : confirmLabel}</button>
+        <button type="button" className="btn btn-danger-solid" onClick=${onConfirm} disabled=${busy}>${busy ? html`<${Spinner} />${busyLabel || 'Working…'}` : confirmLabel}</button>
       </div>
     </div>
   </div>`;
 }
+
+// ---------- loaders ----------
+
+// A turning ring in the current text colour. Screen readers hear the text next to it, not the ring.
+export const Spinner = ({ size = 14 }) => html`<span className="spinner" style=${{ width: `${size}px`, height: `${size}px` }} aria-hidden="true"></span>`;
+// A whole page or card that is still loading.
+export const Loading = ({ text = 'Loading…' }) => html`<div className="state loading" role="status"><${Spinner} size=${24} /><p>${text}</p></div>`;
+// Button text while it works: "⟳ Saving…".
+export const BusyText = ({ busy, label, children }) => (busy ? html`<${Spinner} />${label}` : children);
 
 export const Badge = ({ tone = 'neutral', children }) => html`<span className=${`badge ${tone}`}>${children}</span>`;

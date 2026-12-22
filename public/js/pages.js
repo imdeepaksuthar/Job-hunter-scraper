@@ -1,5 +1,5 @@
 // Overview, Add jobs, Lists, and Data & export.
-import { html, useState, useMemo, api, errorText, LS, go, toast, copyText, runGroup, runSiteName, ago, when, postedText, salaryDisplay, Icon } from './lib.js';
+import { html, useState, useMemo, api, errorText, LS, go, toast, copyText, runGroup, runSiteName, ago, when, postedText, salaryDisplay, Icon, Loading, BusyText } from './lib.js';
 import { ApplyButton } from './jobs.js';
 import { StatusBadge, sortRuns, addedBy, reviewHref } from './searches.js';
 
@@ -18,7 +18,7 @@ export function OverviewPage({ jobs, workers, loaded, onApply, onNewSearch }) {
     ['Posted today', jobs.filter((j) => j.days_ago === 0).length, '#/jobs?days=0&closed=1&dupes=1'],
     ['Searches running', running, '#/searches'],
   ];
-  if (!loaded) return html`<div className="page"><h1>Overview</h1><div className="state" role="status"><p>Loading…</p></div></div>`;
+  if (!loaded) return html`<div className="page"><h1>Overview</h1><${Loading} /></div>`;
   return html`<div className="page">
     <div className="page-head"><h1>Overview</h1></div>
     <div className="stats">${stats.map(([label, n, href]) => html`<a key=${label} className="stat" href=${href}><span className="stat-label">${label}</span><span className="stat-value num">${n}</span></a>`)}</div>
@@ -64,7 +64,7 @@ export function ListsPage({ jobs, loaded }) {
   return html`<div className="page narrow-page">
     <div className="page-head"><h1>Lists</h1></div>
     <section className="card flush">
-      ${!loaded ? html`<div className="state" role="status"><p>Loading lists…</p></div>`
+      ${!loaded ? html`<${Loading} text="Loading lists…" />`
       : !rows.length ? html`<div className="state"><h3>No lists yet</h3><p>Each search or added job goes into a list. Give it a name when you start a search.</p></div>`
       : html`<div className="tablewrap"><table className="lists"><thead><tr><th scope="col">List</th><th scope="col" className="right">Jobs</th><th scope="col" className="right">Applied</th><th scope="col" className="right">Not applied</th><th scope="col">Latest activity</th></tr></thead>
         <tbody>${rows.map((r) => html`<tr key=${r.name} className="clickable" onClick=${() => go('jobs', { list: r.name, closed: '1' })}>
@@ -142,13 +142,14 @@ export function DataPage({ jobs, lists, queue, workers, onCleared }) {
           <li><b className="num">${queued}</b> queued links</li>
           <li>the saved LinkedIn links</li>
         </ul>
+        <p className="small muted">Your <a href="#/settings">Settings</a> (details, keywords and resume) are kept.</p>
         ${nothing ? null : html`<p className="small"><a href="/api/export.csv?keepDuplicates=1">Download a CSV of everything first</a></p>`}
         ${busyRuns.length ? html`<div className="alert warn">Stop the ${busyRuns.length} running search${busyRuns.length === 1 ? '' : 'es'} first (under <a href="#/searches">Searches</a>).</div>` : null}
         ${nothing ? html`<p className="muted">Nothing to clear: there are no saved jobs or queued links.</p>` : html`
         <label htmlFor="dz-type" className="dz-label">Type <code>DELETE</code> to confirm</label>
         <div className="dz-confirm">
           <input id="dz-type" type="text" autoComplete="off" spellCheck="false" value=${typed} onInput=${(e) => { setTyped(e.target.value); setError(''); }} placeholder="DELETE" />
-          <button type="submit" className="btn btn-danger-solid" disabled=${typed !== 'DELETE' || busy}>${busy ? 'Deleting…' : 'Clear all records'}</button>
+          <button type="submit" className="btn btn-danger-solid" disabled=${typed !== 'DELETE' || busy}><${BusyText} busy=${busy} label="Deleting…">Clear all records</${BusyText}></button>
         </div>`}
         ${error ? html`<div className="alert bad" role="alert">${error}</div>` : null}
       </form>

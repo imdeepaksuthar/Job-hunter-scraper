@@ -6,9 +6,10 @@ import {
 } from './js/lib.js';
 import { JobsPage, setApplied } from './js/jobs.js';
 import { SearchesPage, NewSearchPanel } from './js/searches.js';
+import { SettingsPage } from './js/settings.js';
 import { OverviewPage, ListsPage, DataPage } from './js/pages.js';
 
-const ICONS = { overview: 'overview', jobs: 'jobs', searches: 'searches', lists: 'lists', data: 'data' };
+const ICONS = { overview: 'overview', jobs: 'jobs', searches: 'searches', lists: 'lists', data: 'data', settings: 'settings' };
 
 // ---------- theme ----------
 function useTheme() {
@@ -98,6 +99,11 @@ function Toasts() {
 function App() {
   const { page, params } = useRoute();
   const { state, jobs, loaded, offline, loadJobs, tick } = useData();
+  // Your settings (details, keywords, resume): loaded once, again after a save.
+  const [me, setMe] = useState(null);
+  const loadMe = useCallback(async () => setMe(await api('/api/profile').catch(() => ({ error: 'The web server did not answer.' }))), []);
+  useEffect(() => { loadMe(); }, [loadMe]);
+  const myProfile = me && me.profile ? me.profile : null;
   const [theme, toggleTheme] = useTheme();
   const mobile = useMedia('(max-width: 1023px)');
   const [collapsed, setCollapsed] = useState(LS.get('sidebar', false));
@@ -133,13 +139,15 @@ function App() {
   const onCleared = () => { LS.set('seen', []); seen.clear(); loadJobs(); tick(); };
 
   const counts = { searches: state.workers.filter((w) => runGroup(w) === 'attention').length };
+  const running = state.workers.filter((w) => runGroup(w) === 'running').length;
   const title = (PAGES.find(([p]) => p === page) || [0, ''])[1];
   const common = { jobs, loaded, lists: state.lists, onApply, onNewSearch: () => setNewSearch(true) };
   const body = {
     overview: () => html`<${OverviewPage} ...${common} workers=${state.workers} />`,
-    jobs: () => html`<${JobsPage} ...${common} params=${params} seen=${seen} onToggle=${toggleApplied} onBulk=${onBulk} onAdded=${() => { loadJobs(); tick(); }} onDeleted=${() => { loadJobs(); tick(); }} />`,
+    jobs: () => html`<${JobsPage} ...${common} keywords=${myProfile ? myProfile.keywords : []} params=${params} seen=${seen} onToggle=${toggleApplied} onBulk=${onBulk} onAdded=${() => { loadJobs(); tick(); }} onDeleted=${() => { loadJobs(); tick(); }} />`,
     searches: () => html`<${SearchesPage} ...${common} workers=${state.workers} queue=${state.queue} onStop=${onStop} reloadState=${tick} />`,
     lists: () => html`<${ListsPage} ...${common} />`,
+    settings: () => html`<${SettingsPage} me=${me} onSaved=${loadMe} />`,
     data: () => html`<${DataPage} ...${common} queue=${state.queue} workers=${state.workers} onCleared=${onCleared} />`,
   }[page]();
 
@@ -158,11 +166,12 @@ function App() {
         <${LiveStatus} workers=${state.workers} />
         <button type="button" className="btn btn-icon" onClick=${toggleTheme} aria-label=${theme === 'dark' ? 'Use light theme' : 'Use dark theme'}><${Icon} name=${theme === 'dark' ? 'sun' : 'moon'} /></button>
         <button type="button" className="btn btn-accent" onClick=${() => setNewSearch(true)} aria-label="New search"><${Icon} name="add" size=${14} /><span className="hide-xs">New search</span></button>
+        ${!loaded || running ? html`<div className=${`top-progress ${loaded ? 'is-running' : ''}`} title=${loaded ? `${running} search${running === 1 ? '' : 'es'} running` : 'Loading'} aria-hidden="true"><span></span></div>` : null}
       </header>
       ${offline ? html`<div className="offline" role="alert"><b>Can't reach the Job Hunter server.</b> Start it with <code>npm run web</code> in the project folder. This page reconnects by itself and keeps what you typed.</div>` : null}
       <main id="main" tabIndex="-1">${body}</main>
     </div>
-    ${newSearch ? html`<${NewSearchPanel} lists=${state.lists} onClose=${() => setNewSearch(false)} />` : null}
+    ${newSearch ? html`<${NewSearchPanel} lists=${state.lists} profile=${myProfile} onClose=${() => setNewSearch(false)} />` : null}
     <${Toasts} />
   </div>`;
 }

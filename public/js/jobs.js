@@ -1,7 +1,7 @@
 // Jobs page: tabs, filters kept in the address, table with column picker, detail drawer, bulk actions.
 import {
-  html, useState, useEffect, useMemo, useRef, LS, go, api, errorText, toast, applyInfo, salaryDisplay, techList, allTech,
-  siteName, postedText, parseWindow, inWindow, when, downloadCsvOf, Icon, Badge, useMedia, ConfirmDialog,
+  React, html, useState, useEffect, useMemo, useRef, LS, go, api, errorText, toast, applyInfo, salaryDisplay, techList, allTech,
+  siteName, postedText, parseWindow, inWindow, when, downloadCsvOf, Icon, Badge, useMedia, ConfirmDialog, Loading,
 } from './lib.js';
 import { AddJobsPanel } from './add.js';
 
@@ -81,14 +81,25 @@ export const COLUMNS = [
 ];
 // The site is shown under the company name, so "Source" is an extra column.
 const DEFAULT_COLS = ['match', 'location', 'salary', 'posted', 'applied', 'apply'];
+// Column choices saved before Source moved under the company name: drop Source once, so the site is not shown twice.
+function savedColumns() {
+  let c = LS.get('columns', DEFAULT_COLS);
+  if (LS.get('columns-v', 1) < 2) { c = c.filter((x) => x !== 'source'); LS.set('columns', c); LS.set('columns-v', 2); }
+  return c.filter((x) => COLUMNS.some((y) => y.id === x));
+}
 const shortLocation = (loc) => String(loc || '').replace(/,\s*India\s*$/i, '').trim();
 
+// Your skills from Settings: shown first and highlighted.
+const Mine = React.createContext(new Set());
+const isMine = (mine, t) => mine.has(String(t).toLowerCase());
+
 function Match({ j }) {
-  const tech = allTech(j);
+  const mine = React.useContext(Mine);
+  const tech = [...allTech(j)].sort((a, b) => isMine(mine, b) - isMine(mine, a));
   const exp = num(j.min_exp) != null ? `${j.min_exp}+ yrs` : null;
   return html`<span className="match"><span className=${`num exp ${exp ? '' : 'muted'}`} title=${exp ? 'Minimum experience' : 'Experience not stated'}>${exp || '—'}</span>
-    ${tech.slice(0, 2).map((t) => html`<span key=${t} className="chip" title=${t}>${t}</span>`)}
-    ${tech.length > 2 ? html`<span className="muted num more-count" title=${tech.slice(2).join(', ')}>+${tech.length - 2}</span>` : null}</span>`;
+    ${tech.slice(0, 2).map((t, i) => html`<span key=${t} className=${`chip ${i ? 'chip-2' : ''} ${isMine(mine, t) ? 'mine' : ''}`} title=${isMine(mine, t) ? `${t} (in your skills)` : t}>${t}</span>`)}
+    ${tech.length > 1 ? html`<span className="muted num more-count more-1" title=${tech.slice(1).join(', ')}>+${tech.length - 1}</span>` : null}${tech.length > 2 ? html`<span className="muted num more-count more-2" title=${tech.slice(2).join(', ')}>+${tech.length - 2}</span>` : null}</span>`;
 }
 function Salary({ j }) {
   const s = salaryDisplay(j);
@@ -130,6 +141,7 @@ function Popover({ label, icon, children, align = 'right' }) {
 // ---------- detail drawer ----------
 
 function Drawer({ j, onClose, onToggle, onApply, onDelete }) {
+  const mine = React.useContext(Mine);
   const closeBtn = useRef(null);
   useEffect(() => { closeBtn.current && closeBtn.current.focus(); }, [j && j.key]);
   useEffect(() => {
@@ -168,7 +180,7 @@ function Drawer({ j, onClose, onToggle, onApply, onDelete }) {
         <dt>List</dt><dd>${j.list ? html`<a href=${`#/jobs?list=${encodeURIComponent(j.list)}`}>${j.list}</a>` : '—'}</dd>
       </dl>
       <h3>Technologies</h3>
-      ${groups.every(([, t]) => !t.length) ? html`<p className="muted">None found in the job text.</p>` : groups.filter(([, t]) => t.length).map(([g, t]) => html`<div key=${g} className="tech-group"><div className="small muted">${g}</div><div className="chips">${t.map((x) => html`<span key=${x} className="chip">${x}</span>`)}</div></div>`)}
+      ${groups.every(([, t]) => !t.length) ? html`<p className="muted">None found in the job text.</p>` : groups.filter(([, t]) => t.length).map(([g, t]) => html`<div key=${g} className="tech-group"><div className="small muted">${g}</div><div className="chips">${t.map((x) => html`<span key=${x} className=${`chip ${isMine(mine, x) ? 'mine' : ''}`}>${x}</span>`)}</div></div>`)}
       ${j.key_skills ? html`<h3>Key skills</h3><p>${j.key_skills}</p>` : null}
       <h3>Notes</h3><p className=${j.notes ? '' : 'muted'}>${j.notes || 'No notes.'}</p>
       <h3>Links</h3>
@@ -180,11 +192,22 @@ function Drawer({ j, onClose, onToggle, onApply, onDelete }) {
 }
 const React_Fragment = ({ children }) => children;
 
+// Grey placeholder rows in the table's shape while the jobs load.
+function JobsSkeleton() {
+  const w = [[62, 40], [48, 30], [70, 36], [54, 44], [66, 28], [44, 38]];
+  return html`<div className="tablewrap skeleton" role="status" aria-busy="true"><span className="sr-only">Loading jobs…</span>
+    <table className="jobs" aria-hidden="true"><thead><tr><th className="sticky-col"><span className="sk" style=${{ width: '64px' }}></span></th>${[80, 64, 56, 52, 56, 96].map((x, i) => html`<th key=${i}><span className="sk" style=${{ width: `${x}px` }}></span></th>`)}</tr></thead>
+    <tbody>${w.map(([a, b], i) => html`<tr key=${i}><td className="sticky-col"><span className="sk-job"><span className="sk sk-box"></span><span className="sk-lines"><span className="sk" style=${{ width: `${a * 2.6}px` }}></span><span className="sk sk-sm" style=${{ width: `${b * 2.6}px` }}></span></span></span></td>
+      <td><span className="sk" style=${{ width: '150px' }}></span></td><td><span className="sk" style=${{ width: `${b + 40}px` }}></span></td><td><span className="sk" style=${{ width: '72px' }}></span></td>
+      <td><span className="sk" style=${{ width: '44px' }}></span></td><td className="center"><span className="sk sk-box"></span></td><td><span className="sk sk-btn"></span></td></tr>`)}</tbody></table></div>`;
+}
+
 // ---------- page ----------
 
-export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply, onBulk, onNewSearch, onAdded, onDeleted }) {
+export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply, onBulk, onNewSearch, onAdded, onDeleted, keywords = [] }) {
+  const mine = useMemo(() => new Set(keywords.map((k) => k.toLowerCase())), [keywords.join('\n')]);
   const narrow = useMedia('(max-width: 640px)');
-  const [cols, setCols] = useState(() => LS.get('columns', DEFAULT_COLS).filter((c) => COLUMNS.some((x) => x.id === c)));
+  const [cols, setCols] = useState(savedColumns);
   const [sort, setSort] = useState(LS.get('sort', { key: 'posted', desc: false }));
   const [selected, setSelected] = useState(() => new Set());
   const [toDelete, setToDelete] = useState(null); // jobs waiting for "Delete" in the confirm box
@@ -256,6 +279,7 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
   };
   const excelHref = `/api/export.xlsx?${new URLSearchParams({ ...(p.list ? { list: p.list } : {}), ...(p.days ? { maxDays: p.days } : {}), ...(p.dupes ? { keepDuplicates: '1' } : {}) })}`;
   const shown = COLUMNS.filter((c) => cols.includes(c.id));
+  const pinEnd = shown.length > 0 && shown[shown.length - 1].id === 'apply'; // Actions stays in view when the table scrolls sideways
 
   const head = (id, label, sortable = true, cls = '') => {
     const on = sort.key === id;
@@ -264,7 +288,7 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
   };
   const cell = (c, j) => {
     if (c.id === 'applied') return html`<td key=${c.id} className="center"><${AppliedToggle} j=${j} onToggle=${onToggle} /></td>`;
-    if (c.id === 'apply') return html`<td key=${c.id}><span className="row-actions"><${ApplyButton} j=${j} onApply=${onApply} /><${DeleteButton} j=${j} onDelete=${askDelete} /></span></td>`;
+    if (c.id === 'apply') return html`<td key=${c.id} className=${pinEnd ? 'sticky-end' : ''}><span className="row-actions"><${ApplyButton} j=${j} onApply=${onApply} /><${DeleteButton} j=${j} onDelete=${askDelete} /></span></td>`;
     return html`<td key=${c.id} className=${c.more ? 'more' : ''}>${c.cell(j)}</td>`;
   };
   const isNew = (j) => seen.size > 0 && !seen.has(j.key);
@@ -272,7 +296,7 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
   const rowKey = (e, j) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); openJob(j, e.currentTarget); } };
 
   let body;
-  if (!loaded) body = html`<div className="state" role="status"><p>Loading jobs…</p></div>`;
+  if (!loaded) body = narrow ? html`<${Loading} text="Loading jobs…" />` : html`<${JobsSkeleton} />`;
   else if (!jobs.length) body = html`<div className="state"><h3>No jobs yet</h3><p>Start a search, or add a job you found yourself.</p><div className="row center-row"><button type="button" className="btn btn-primary" onClick=${onNewSearch}>New search</button><a className="btn" href="#/jobs?add=manual">Add a job</a></div></div>`;
   else if (!rows.length) body = html`<div className="state"><h3>No jobs match</h3><p>${chips.length ? 'Your filters hide every job.' : 'No job fits this tab.'}</p>${chips.length ? html`<button type="button" className="btn" onClick=${clearFilters}>Clear filters</button>` : null}</div>`;
   else if (narrow) {
@@ -290,7 +314,7 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
         <th className="sticky-col" scope="col" aria-sort=${sort.key === 'job' ? (sort.desc ? 'descending' : 'ascending') : undefined}>
           <span className="job-head"><input type="checkbox" checked=${allOn} onChange=${toggleAll} aria-label="Select all jobs shown" />
           <button type="button" className="th-sort" onClick=${() => sortBy('job')}>Job<span className="sort-mark" aria-hidden="true">${sort.key === 'job' ? (sort.desc ? '▼' : '▲') : ''}</span></button></span></th>
-        ${shown.map((c) => head(c.id, c.label, !!c.sort, c.id === 'applied' ? 'center' : ''))}
+        ${shown.map((c) => head(c.id, c.label, !!c.sort, c.id === 'applied' ? 'center' : c.id === 'apply' && pinEnd ? 'sticky-end' : ''))}
       </tr></thead>
       <tbody>${rows.map((j) => html`<tr key=${j.key} tabIndex="0" aria-selected=${p.open === j.key} className=${[j.closed && 'is-closed', j.applied && 'is-applied', p.open === j.key && 'is-open', selected.has(j.key) && 'is-selected'].filter(Boolean).join(' ')}
           onClick=${(e) => rowClick(e, j)} onKeyDown=${(e) => rowKey(e, j)}>
@@ -303,7 +327,7 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
     </table></div>`;
   }
 
-  return html`<div className=${`page page-jobs ${open ? 'with-drawer' : ''}`}>
+  return html`<${Mine.Provider} value=${mine}><div className=${`page page-jobs ${open ? 'with-drawer' : ''}`}>
     <h1 className="sr-only">Jobs</h1>
     <div className="tabs-row">
       <div className="tabs" role="tablist" aria-label="Quick views">${TABS.map(([t, label]) => html`<button key=${t} type="button" role="tab" aria-selected=${tab === t} className=${`tab ${tab === t ? 'on' : ''}`} onClick=${() => set('tab', t === 'all' ? undefined : t, false)}>${label} <span className="count num">${loaded ? counts[t] : '–'}</span></button>`)}</div>
@@ -355,7 +379,7 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
       <p className="muted">This removes ${toDelete.length === 1 ? 'it' : 'them'} from your saved jobs and cannot be undone. A later search can save ${toDelete.length === 1 ? 'it' : 'them'} again if the site still lists ${toDelete.length === 1 ? 'it' : 'them'}.</p>
     </${ConfirmDialog}>` : null}
     ${p.add ? html`<${AddJobsPanel} mode=${p.add} lists=${lists} onAdded=${onAdded} onMode=${(m) => go('jobs', { ...p, add: m }, { replace: true })} onClose=${() => go('jobs', { ...p, add: undefined })} />` : null}
-  </div>`;
+  </div></${Mine.Provider}>`;
 }
 
 // Bulk and single applied changes, shared with Overview.

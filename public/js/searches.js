@@ -1,13 +1,17 @@
 // Searches: the New search panel, the table of runs with live progress, and the link queue.
 import {
   html, useState, useEffect, useRef, api, errorText, LS, toast, go, SITES, runGroup, runSite, runSiteName, STATUS_LABEL, statusTone,
-  runWindow, inWindow, windowParam, ago, when, Icon, Badge,
+  runWindow, inWindow, windowParam, ago, when, Icon, Badge, Loading, BusyText,
 } from './lib.js';
+import { readQuery, writeQuery, WINDOWS, hasTerm, addTerm, dropTerm, badTerm } from './query.js';
 
 // ---------- New search (a panel opened from the top bar on every page) ----------
 
-export function NewSearchPanel({ lists, onClose }) {
-  const [f, setF] = useState(() => ({ query: '', linkedin: true, naukri: true, list: '', max: '10', ...LS.get('search', {}) }));
+export function NewSearchPanel({ lists, onClose, profile }) {
+  // Sites: what you used last time; the first time, the sites chosen in Settings.
+  const mySites = profile && profile.sites && profile.sites.length ? Object.fromEntries(SITES.map(([s]) => [s, profile.sites.includes(s)])) : { linkedin: true, naukri: true };
+  const [f, setF] = useState(() => ({ query: '', ...mySites, list: '', max: '10', ...LS.get('search', {}) }));
+  const saved = profile && profile.searches ? profile.searches : [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const first = useRef(null);
@@ -15,6 +19,14 @@ export function NewSearchPanel({ lists, onClose }) {
   const set = (k, v) => { const n = { ...f, [k]: v }; setF(n); LS.set('search', n); };
   const close = () => { onClose(); setTimeout(() => back.current && back.current.focus && back.current.focus(), 0); };
   useEffect(() => { first.current && first.current.focus(); }, []);
+  // Esc closes the panel even when focus has left it (for example after Start was disabled while waiting).
+  const closeRef = useRef(null);
+  closeRef.current = close;
+  useEffect(() => {
+    const esc = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) closeRef.current(); };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, []);
   const onKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); close(); }
     if (e.key === 'Tab') { // keep the keyboard inside the panel
@@ -25,23 +37,28 @@ export function NewSearchPanel({ lists, onClose }) {
   };
   const start = async (e) => {
     e.preventDefault();
+    const form = e.currentTarget;
     setBusy(true); setError('');
     const r = await api('/api/search/start', f).catch(() => ({ error: 'The web server did not answer. Is it still running?' }));
     setBusy(false);
-    if (!r.ok) return setError(errorText(r, 'Could not start the search.'));
+    if (!r.ok) { setTimeout(() => { const btn = form.querySelector('button[type=submit]'); if (btn && !btn.disabled) btn.focus(); }, 0); return setError(errorText(r, 'Could not start the search.')); }
     toast({ tone: 'ok', text: 'Search started in a new terminal window.', action: { label: 'View progress', href: '#/searches' } });
     close();
     go('searches');
   };
   const noSite = !SITES.some(([s]) => f[s]);
   const q = f.query.trim();
+  const noWords = !!q && !readQuery(q).keywords; // only a place or a time: the sites need a job or skill
   return html`<div className="overlay" onMouseDown=${(e) => { if (e.target === e.currentTarget) close(); }}>
     <form className="panel" role="dialog" aria-modal="true" aria-labelledby="ns-title" onSubmit=${start} onKeyDown=${onKey}>
       <div className="panel-head"><h2 id="ns-title">New search</h2><button type="button" className="btn btn-icon" onClick=${close} aria-label="Close"><${Icon} name="close" /></button></div>
       <div className="panel-body">
         <div className="field"><label htmlFor="ns-q">Search text</label>
           <input id="ns-q" ref=${first} type="text" value=${f.query} onInput=${(e) => set('query', e.target.value)} placeholder="laravel jobs posted in last week in india" aria-describedby="ns-q-help" />
-          <div id="ns-q-help" className="help">Say the job, the place and how recent, for example “in last week in india”.</div></div>
+          <div id="ns-q-help" className="help">Say the job, the place and how recent, for example “in last week in india”.</div>
+          ${saved.length ? html`<div className="saved-searches" role="group" aria-label="Your saved searches"><span className="small muted">Saved:</span>${saved.map((s) => html`<button key=${s} type="button" className=${`pill ${f.query === s ? 'on' : ''}`} aria-pressed=${f.query === s} onClick=${() => set('query', s)}>${s}</button>`)}</div>`
+            : html`<div className="help">Tip: save searches you use often in <a href="#/settings" onClick=${close}>Settings</a>.</div>`}</div>
+        <${Refine} query=${f.query} onChange=${(v) => set('query', v)} profile=${profile} onManage=${() => { onClose(); go('settings', { focus: 'keywords' }); setTimeout(() => { const el = document.getElementById('set-keywords'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 60); }} />
         <fieldset className="field"><legend>Sites</legend>
           <div className="row">${SITES.map(([s, name]) => html`<label key=${s} className="check"><input type="checkbox" checked=${!!f[s]} onChange=${(e) => set(s, e.target.checked)} /> ${name}</label>`)}</div>
           ${noSite ? html`<div className="help warn-text">Choose at least one site.</div>` : null}</fieldset>
@@ -50,8 +67,9 @@ export function NewSearchPanel({ lists, onClose }) {
             <datalist id="ns-lists">${Object.keys(lists).map((l) => html`<option key=${l} value=${l} />`)}</datalist></div>
           <div className="field"><label htmlFor="ns-max">Max jobs per site</label><input id="ns-max" type="number" min="1" max="1000" className="num" value=${f.max} onInput=${(e) => set('max', e.target.value)} placeholder="all" /></div>
         </div>
+        ${noWords ? html`<div className="help warn-text">Add a skill or a job title to search for.</div>` : null}
         ${error ? html`<div className="alert bad" role="alert">${error}</div>` : null}
-        <div className="row"><button className="btn btn-primary" type="submit" disabled=${busy || !q || noSite}>${busy ? 'Starting…' : 'Start search'}</button>
+        <div className="row"><button className="btn btn-primary" type="submit" disabled=${busy || !q || noSite || noWords}><${BusyText} busy=${busy} label="Starting…">Start search</${BusyText}></button>
           <span className="help">Opens a terminal window on this computer.</span></div>
         <div className="divider"></div>
         <div className="field"><div className="label">Or search yourself in your browser</div>
@@ -60,6 +78,34 @@ export function NewSearchPanel({ lists, onClose }) {
       </div>
     </form>
   </div>`;
+}
+
+// Tech stack, place and how recent: they read the search text and write it back, so the text stays what is searched.
+function Refine({ query, onChange, profile, onManage }) {
+  const parts = readQuery(query);
+  const [locDraft, setLocDraft] = useState(null); // what is typed, spaces included, until you leave the box
+  const places = [...new Set([...(profile && profile.locations ? profile.locations : []), 'India', 'Remote'])];
+  // Your tech stack from Settings, in your order. Words New search cannot use are left out (Settings marks them).
+  const seen = new Set();
+  const tech = (profile && profile.keywords ? profile.keywords : []).filter((t) => { const k = t.toLowerCase(); if (seen.has(k) || badTerm(t)) return false; seen.add(k); return true; });
+  const update = (p) => onChange(writeQuery({ ...parts, ...p }));
+  const toggle = (t) => update({ keywords: hasTerm(parts.keywords, t) ? dropTerm(parts.keywords, t) : addTerm(parts.keywords, t) });
+  const manage = (e) => { e.preventDefault(); onManage(); };
+  const known = WINDOWS.some((w) => w.seconds === (parts.seconds || 0));
+  const days = parts.seconds ? Math.ceil(parts.seconds / 86400) : 0;
+  return html`<fieldset className="field"><legend>Tech stack</legend>
+      ${tech.length ? html`<div className="pills" role="group" aria-describedby="ns-tech-help">${tech.map((t) => { const on = hasTerm(parts.keywords, t); return html`<button key=${t} type="button" className=${`pill ${on ? 'on' : ''}`} aria-pressed=${on} onClick=${() => toggle(t)}>${on ? html`<${Icon} name="check" size=${12} />` : null}${t}</button>`; })}</div>
+        <div id="ns-tech-help" className="help">Each skill you pick narrows the search, so one or two find the most jobs. <a href="#/settings?focus=keywords" onClick=${manage}>Manage in Settings</a></div>`
+      : html`<div className="empty-tech"><span className="muted">No tech stack yet.</span> <a href="#/settings?focus=keywords" onClick=${manage}>Add your skills in Settings</a><span className="muted">; they show here as one-click choices.</span></div>`}</fieldset>
+    <div className="grid2">
+      <div className="field"><label htmlFor="ns-loc">Location</label><input id="ns-loc" type="text" list="ns-places" value=${locDraft ?? parts.location} placeholder="Any place"
+          onInput=${(e) => { setLocDraft(e.target.value); update({ location: e.target.value }); }} onBlur=${() => setLocDraft(null)} />
+        <datalist id="ns-places">${places.map((x) => html`<option key=${x} value=${x} />`)}</datalist></div>
+      <div className="field"><label htmlFor="ns-when">Posted within</label><select id="ns-when" value=${known ? String(parts.seconds || 0) : 'typed'} onChange=${(e) => update({ seconds: Number(e.target.value) || null })} aria-describedby="ns-when-help">
+          ${WINDOWS.map((w) => html`<option key=${w.seconds} value=${String(w.seconds)}>${w.label}</option>`)}
+          ${known ? null : html`<option value="typed" disabled>As typed: last ${days} day${days === 1 ? '' : 's'}</option>`}</select>
+        <div id="ns-when-help" className="help">${!known && days && ![1, 3, 7, 15, 30].includes(days) ? ([1, 3, 7, 15, 30].find((d) => d >= days) ? `Naukri rounds this up to ${[1, 3, 7, 15, 30].find((d) => d >= days)} days.` : 'Naukri cannot go past 30 days, so there it shows jobs of any age.') : 'How long ago the job was posted.'}</div></div>
+    </div>`;
 }
 
 // ---------- runs ----------
@@ -141,7 +187,7 @@ export function SearchesPage({ workers, queue, jobs, loaded, onStop, onNewSearch
       ${q.waiting && !workers.some((w) => w.kind === 'detail worker' && runGroup(w) === 'running') ? html`<p className="small muted">Links are waiting. Run <code>node worker.js</code> in the project folder to read them.</p>` : null}
     </section>
     <section className="card flush" aria-label="Search runs">
-      ${!loaded ? html`<div className="state" role="status"><p>Loading searches…</p></div>`
+      ${!loaded ? html`<${Loading} text="Loading searches…" />`
       : !runs.length ? html`<div className="state"><h3>No searches yet</h3><p>Start one and its progress shows here.</p><button type="button" className="btn btn-primary" onClick=${onNewSearch}>New search</button></div>`
       : html`<div className="tablewrap"><table className="runs">
         <thead><tr><th scope="col">Site</th><th scope="col">Search text</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Jobs added</th><th scope="col">Last update</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>

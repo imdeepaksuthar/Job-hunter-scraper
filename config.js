@@ -1,4 +1,6 @@
 // Settings you may want to change. Keywords, location and age come from the search text itself.
+// The waits and page limits below are the defaults and the fastest allowed: Settings → Search speed on the
+// web page can make a site wait longer or open fewer pages (never faster). Searches read both when they start.
 module.exports = {
   linkedin: {
     delayMs: [8000, 15000], // random wait between two LinkedIn pages, shared by all terminals
@@ -23,7 +25,20 @@ module.exports = {
     followExternal: true,
     delayMs: [10000, 15000], // hirist.tech/robots.txt asks for at least 10 seconds
   },
-  // Extra technologies for Naukri, Indeed and Hirist jobs: { 'Name in the table': ['text to find', ...] }.
+  glassdoor: {
+    maxJobPages: 25, // job pages opened per run (--max can lower it)
+    loadMore: 0, // "Load more" clicks on the search page, 30 more jobs each (--load-more N)
+    mustMatch: /\b(laravel|php)\b/i, // kept only when the title, description or skills match
+    delayMs: [6000, 12000], // random wait between two Glassdoor pages, shared by all terminals
+    retryWaitsMs: [10000, 20000], // waits before the 2nd and 3rd try of a page that failed to load
+    profileDir: 'glassdoor-profile', // your own browser profile for Glassdoor (npm run glassdoor:login)
+    jobPagePauseHours: 24, // after Glassdoor refuses a job page, searches save only what the search page shows for this long
+    sitePauseMinutes: 60, // after it refuses robots.txt or the search page, Glassdoor searches do not start for this long
+  },
+  // Extra technologies for Naukri, Indeed, Hirist and Glassdoor jobs: { 'Name in the table': ['text to find', ...] }.
   // Text with a capital letter is matched exactly as written; the rest in any case.
   extraTech: { frontend: {}, backend: {}, tools: {} },
 };
+
+// Your Search speed from Settings (stored in jobs.db), applied on top of the values above.
+require('./lib/speed').apply(module.exports);

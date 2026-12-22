@@ -1,0 +1,14 @@
+User-agent: *
+Disallow: /*?*hostSite=*
+Disallow: /partner/
+Disallow: /profile/
+Allow:    /profile/login_input.htm
+Disallow: /job-listing/details.htm?*
+Disallow: /job-listing/*_IE*.htm
+Disallow: /job-listing/JV.htm?*
+Disallow: /Job/*_IP*
+Disallow: /graph
+Disallow: /api/
+
+User-agent: ExampleBot
+Disallow: /

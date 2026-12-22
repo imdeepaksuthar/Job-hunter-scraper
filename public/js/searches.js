@@ -42,7 +42,16 @@ export function NewSearchPanel({ lists, onClose, profile }) {
     const r = await api('/api/search/start', f).catch(() => ({ error: 'The web server did not answer. Is it still running?' }));
     setBusy(false);
     if (!r.ok) { setTimeout(() => { const btn = form.querySelector('button[type=submit]'); if (btn && !btn.disabled) btn.focus(); }, 0); return setError(errorText(r, 'Could not start the search.')); }
-    toast({ tone: 'ok', text: 'Search started in a new terminal window.', action: { label: 'View progress', href: '#/searches' } });
+    const ticked = SITES.filter(([s]) => f[s]);
+    // A server from before Glassdoor was added does not list what it started; it knew only the first four sites.
+    const missed = Array.isArray(r.sites) ? ticked.filter(([s]) => !r.sites.includes(s)) : ticked.filter(([s]) => s === 'glassdoor');
+    if (missed.length) {
+      // A web server started before an update quietly leaves out the sites it does not know.
+      const which = missed.map(([, n]) => n).join(', ');
+      const ran = ticked.filter(([s]) => !missed.some(([m]) => m === s)).map(([, n]) => n).join(', ');
+      return setError(`${which} did not start: the web server is older than this page. Restart it (Ctrl+C in its terminal, then npm run web), then start the search again.${ran ? ` ${ran} did start.` : ''}`);
+    }
+    toast({ tone: 'ok', text: `Started: ${ticked.map(([, n]) => n).join(', ')}. Each runs in the new terminal window.`, action: { label: 'View progress', href: '#/searches' } });
     close();
     go('searches');
   };

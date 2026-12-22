@@ -51,7 +51,7 @@ const MORE = [
   ['external_location', 'External Location'], ['external_experience', 'External Experience'], ['external_salary', 'External Salary'], ['external_status', 'External Scrape Status'], ['scraped_at', 'Scraped At'],
   ['indeed_url', 'Indeed URL'], ['indeed_job_key', 'Indeed Job Key'], ['job_type', 'Job Type'], ['salary_type', 'Salary Type'], ['salary_source', 'Salary Source'], ['salary_flag', 'Salary Flag'],
   ['company_rating', 'Company Rating'], ['sponsored', 'Sponsored'], ['hirist_url', 'Hirist URL'], ['hirist_job_id', 'Hirist Job ID'], ['recruiter_actions', 'Recruiter Actions'],
-  ['work_from_home', 'Work From Home'], ['crawled', 'Crawled'],
+  ['work_from_home', 'Work From Home'], ['crawled', 'Crawled'], ['glassdoor_url', 'Glassdoor URL'], ['glassdoor_job_id', 'Glassdoor Job ID'],
 ];
 const rawCell = (j, k) => {
   const v = j[k];
@@ -153,7 +153,7 @@ function Drawer({ j, onClose, onToggle, onApply, onDelete }) {
   const s = salaryDisplay(j);
   const exp = num(j.min_exp) != null ? `${j.min_exp}${j.max_exp != null ? `–${j.max_exp}` : '+'} years` : 'Not stated';
   const groups = [['Frontend', techList(j.frontend)], ['Backend', techList(j.backend)], ['Tools', techList(j.tools)]];
-  const links = [['Job page', j.url], ['Naukri page', j.naukri_url], ['Indeed page', j.indeed_url], ['Hirist page', j.hirist_url], ['Company apply page', j.external_apply_url]]
+  const links = [['Job page', j.url], ['Naukri page', j.naukri_url], ['Indeed page', j.indeed_url], ['Hirist page', j.hirist_url], ['Glassdoor page', j.glassdoor_url], ['Company apply page', j.external_apply_url]]
     .filter(([, u], i, all) => u && all.findIndex(([, x]) => x === u) === i);
   const extra = MORE.filter(([id, , key]) => !/_url$/.test(id) && !['key_skills', 'apply_type'].includes(id) && j[key || id] != null && j[key || id] !== '');
   return html`<aside className="drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title">

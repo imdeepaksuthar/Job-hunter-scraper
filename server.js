@@ -6,11 +6,30 @@ const fs = require('fs');
 const path = require('path');
 const db = require('./lib/db');
 const sheet = require('./lib/sheet');
-const { onlyThisComputer, startSearch } = require('./lib/start-search');
+const { SITES, onlyThisComputer, startSearch } = require('./lib/start-search');
 const { searchAddress, addJob } = require('./lib/by-hand');
 const profile = require('./lib/profile');
+const glassdoorStore = require('./glassdoor/glassdoor-store');
+const glassdoorSignin = require('./glassdoor/glassdoor-signin');
 
 const PORT = Number(process.env.PORT) || 3000;
+
+// The page warns when the code on disk is newer than this running server (it then needs a restart),
+// because a server started before an update would quietly skip what it does not know yet.
+const CODE_DIRS = ['.', 'lib', 'linkedin', 'naukri', 'indeed', 'hirist', 'glassdoor'];
+function codeTime() {
+  let t = 0;
+  for (const d of CODE_DIRS) {
+    try { for (const f of fs.readdirSync(path.join(__dirname, d))) if (f.endsWith('.js')) t = Math.max(t, fs.statSync(path.join(__dirname, d, f)).mtimeMs); } catch { /* folder missing */ }
+  }
+  return t;
+}
+const STARTED_WITH = codeTime();
+let codeCheck = { at: 0, stale: false };
+function serverInfo() {
+  if (Date.now() - codeCheck.at > 10000) codeCheck = { at: Date.now(), stale: codeTime() > STARTED_WITH + 1000 };
+  return { stale: codeCheck.stale, sites: SITES };
+}
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
@@ -46,7 +65,7 @@ const routes = {
     const jobs = db.listJobs();
     const lists = {};
     jobs.forEach((j) => { const k = j.list || '(no list)'; lists[k] = (lists[k] || 0) + 1; });
-    return { workers: db.listWorkers(), queue: db.queueStats(), lists, count: jobs.length, applied: jobs.filter((j) => j.applied).length, updated: Math.max(0, ...jobs.map((j) => Date.parse(j.updated_at) || 0)) };
+    return { server: serverInfo(), workers: db.listWorkers(), queue: db.queueStats(), lists, count: jobs.length, applied: jobs.filter((j) => j.applied).length, updated: Math.max(0, ...jobs.map((j) => Date.parse(j.updated_at) || 0)) };
   },
   'GET /api/jobs': () => db.listJobs(),
   'POST /api/applied': (b) => { db.setApplied(b.key, !!b.applied); return { ok: true }; },
@@ -66,6 +85,12 @@ const routes = {
     return { ok: true, ...db.clearAll() };
   },
   'POST /api/clear-workers': () => { db.clearFinishedWorkers(); return { ok: true }; },
+  // Glassdoor jobs from another program on this computer (for example a licensed job API); checked in glassdoor-store.js
+  'POST /api/glassdoor/jobs': (b, req) => { onlyThisComputer(req); return glassdoorStore.importJobs(b); },
+  // The sign-in window for Glassdoor searches (your own browser profile on this computer)
+  'GET /api/glassdoor/signin': (b, req) => { profile.onlyHere(req); return glassdoorSignin.status(db.listWorkers()); },
+  'POST /api/glassdoor/signin': (b, req) => { onlyThisComputer(req); return glassdoorSignin.open(db.listWorkers()); },
+  'POST /api/glassdoor/resume-job-pages': (b, req) => { onlyThisComputer(req); return glassdoorSignin.resumeJobPages(); },
   // Settings: only on this computer through http://localhost
   'GET /api/profile': (b, req) => { profile.onlyHere(req); return profile.getProfile(); },
   'POST /api/profile': (b, req) => { profile.onlyHere(req); jsonOnly(req); return profile.saveProfile(b); },

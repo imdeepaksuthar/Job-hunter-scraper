@@ -86,7 +86,9 @@ function TagInput({ id, value, onChange, placeholder, commas = true, describedBy
 }
 
 // ---------- search speed ----------
-const SPEED_SITES = [['linkedin', 'LinkedIn'], ['naukri', 'Naukri'], ['indeed', 'Indeed'], ['hirist', 'Hirist']];
+const SPEED_SITES = [['linkedin', 'LinkedIn'], ['naukri', 'Naukri'], ['indeed', 'Indeed'], ['hirist', 'Hirist'], ['glassdoor', 'Glassdoor']];
+// Sites without a result-page limit to set here.
+const NO_PAGES = { linkedin: 'No page limit', glassdoor: '1 search page; job pages in config.js' };
 const MAX_WAIT = 600;
 // The same rules as lib/speed.js: empty is the default; never faster than the defaults (config.js).
 function speedProblems(speed = {}, defs) {
@@ -94,6 +96,7 @@ function speedProblems(speed = {}, defs) {
   if (!defs) return errs;
   for (const [site, name] of SPEED_SITES) {
     const s = speed[site] || {}; const d = defs[site];
+    if (!d) continue; // a server from before this site was added
     const num = (k) => (s[k] === '' || s[k] == null ? null : Number(s[k]));
     const whole = (n) => Number.isInteger(n);
     const wMin = num('waitMin'); const wMax = num('waitMax');
@@ -118,20 +121,60 @@ function SpeedCard({ speed = {}, defs, errors, onChange }) {
         value=${val(site, k)} placeholder=${String(defs[site][k])} onInput=${(e) => onChange(site, k, e.target.value)}
         aria-invalid=${err ? 'true' : undefined} aria-describedby=${err ? `${id}-err` : 'speed-help'} /></span>`;
   };
-  const shown = SPEED_SITES.flatMap(([site]) => ['waitMin', 'waitMax', 'maxPages'].map((k) => [`speed-${site}-${k}`, errors[`speed-${site}-${k}`]])).filter(([, m]) => m);
+  const shown = SPEED_SITES.filter(([site]) => defs[site]).flatMap(([site]) => ['waitMin', 'waitMax', 'maxPages'].map((k) => [`speed-${site}-${k}`, errors[`speed-${site}-${k}`]])).filter(([, m]) => m);
   return html`<div className="speed">
     <table className="speed-table">
       <thead><tr><th scope="col">Site</th><th scope="col">Wait between pages</th><th scope="col">Result pages per run</th><th scope="col">At most</th></tr></thead>
-      <tbody>${SPEED_SITES.map(([site, name]) => {
+      <tbody>${SPEED_SITES.filter(([site]) => defs[site]).map(([site, name]) => {
         const perMin = Math.floor(60 / Math.max(1, eff(site, 'waitMin')));
         const changed = !!speed[site] && Object.keys(speed[site]).length > 0;
         return html`<tr key=${site}><th scope="row">${name}${changed ? html` <span className="badge info">Changed</span>` : null}</th>
           <td data-label="Wait between pages"><span className="speed-wait">${box(site, name, 'waitMin', 'shortest wait in seconds')}<span className="muted">to</span>${box(site, name, 'waitMax', 'longest wait in seconds')}<span className="muted">seconds</span></span></td>
-          <td data-label="Result pages per run">${defs[site].maxPages === undefined ? html`<span className="muted small">No page limit</span>` : defs[site].maxPages <= 1 ? html`<span className="muted small">1 (already the least)</span>` : box(site, name, 'maxPages', 'result pages per run')}</td>
+          <td data-label="Result pages per run">${defs[site].maxPages === undefined ? html`<span className="muted small">${NO_PAGES[site] || 'No page limit'}</span>` : defs[site].maxPages <= 1 ? html`<span className="muted small">1 (already the least)</span>` : box(site, name, 'maxPages', 'result pages per run')}</td>
           <td data-label="At most" className="muted small">${perMin} page${perMin === 1 ? '' : 's'} a minute</td></tr>`;
       })}</tbody></table>
     ${shown.map(([k, m]) => html`<div key=${k} id=${`set-${k}-err`} className="field-error">${m}</div>`)}
     <p id="speed-help" className="help">Empty boxes use the default shown in grey (from <code>config.js</code>), which is also the fastest allowed: you can make a site wait longer or open fewer result pages, never go faster. Each wait is picked at random between the two numbers. Searches started after you save use the new values; a running search keeps its own.</p>
+  </div>`;
+}
+
+// Glassdoor searches use their own browser profile; this opens Glassdoor's sign-in page in it.
+function GlassdoorSignIn() {
+  const [s, setS] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = async () => { const r = await api('/api/glassdoor/signin').catch(() => null); if (r && !r.error) setS(r); else if (r && r.error) setError(errorText(r, 'Restart the web page to use this.')); };
+  useEffect(() => { load(); }, []);
+  useEffect(() => { if (!s || !s.windowOpen) return undefined; const t = setInterval(load, 3000); return () => clearInterval(t); }, [s && s.windowOpen]);
+  const open = async () => {
+    setBusy(true); setError('');
+    const r = await api('/api/glassdoor/signin', {}).catch(() => ({ error: 'The web server did not answer.' }));
+    setBusy(false);
+    if (r.error) return setError(errorText(r, 'Could not open the sign-in window.'));
+    toast({ tone: 'ok', text: 'A Chrome window opened. Sign in to Glassdoor there, then close it.' });
+    load();
+  };
+  const resume = async () => {
+    setError('');
+    const r = await api('/api/glassdoor/resume-job-pages', {}).catch(() => ({ error: 'The web server did not answer.' }));
+    if (r.error) return setError(errorText(r, 'That did not work.'));
+    toast({ tone: 'ok', text: 'The next Glassdoor search reads job pages again. If Glassdoor refuses again, it stops and pauses them again.' });
+    load();
+  };
+  const pausedJobs = s && s.paused && s.paused.jobPages;
+  const pausedSite = s && s.paused && s.paused.site;
+  if (!s) return error ? html`<div className="alert warn">${error}</div>` : html`<${Loading} text="Checking…" />`;
+  return html`<div className="field">
+    <p id="gd-signin-state">${s.windowOpen ? html`<b>The sign-in window is open.</b> Sign in there, then close the window.`
+      : s.profileSaved ? html`A Glassdoor browser profile is saved on this computer (last used ${when(Date.parse(s.lastUsed))}). If Glassdoor asks for a sign-in during a search, the search stops and says so: sign in again here.`
+      : 'Not signed in yet. Glassdoor searches also work without it, but Glassdoor may ask for a sign-in sooner.'}</p>
+    ${pausedSite ? html`<div className="alert warn" id="gd-pause-site"><b>Glassdoor searches are paused until ${when(Date.parse(pausedSite.until))}.</b> At ${when(Date.parse(pausedSite.at))}: ${pausedSite.reason} Glassdoor is left alone for a while.</div>` : null}
+    ${pausedJobs ? html`<div className="alert warn" id="gd-pause-jobs"><b>Job pages are paused until ${when(Date.parse(pausedJobs.until))}.</b> At ${when(Date.parse(pausedJobs.at))}, on a job page: ${pausedJobs.reason} Until then Glassdoor searches save what the search page shows: title, company, place, salary and age, with the job link to open yourself.
+      <div className="row"><button type="button" className="btn btn-sm" onClick=${resume}>Read job pages again on the next search</button></div></div>` : null}
+    ${error ? html`<div className="alert bad" role="alert">${error}</div>` : null}
+    <div className="row"><button type="button" className="btn" onClick=${open} disabled=${busy || s.windowOpen || s.searchRunning} aria-describedby="gd-signin-state gd-signin-help"><${BusyText} busy=${busy} label="Opening…">${s.profileSaved ? 'Sign in again' : 'Sign in to Glassdoor'}</${BusyText}></button>
+      ${s.searchRunning ? html`<span className="help">A Glassdoor search is running; sign in after it ends.</span>` : null}</div>
+    <p id="gd-signin-help" className="help">Opens Glassdoor's own sign-in page in a separate Chrome window. You type your details there; Job Hunter never sees, saves or sends them. The sign-in stays in the <code>glassdoor-profile</code> folder on this computer.</p>
   </div>`;
 }
 
@@ -327,6 +370,11 @@ export function SettingsPage({ me, onSaved }) {
     <section className="card settings" aria-labelledby="cv-title">
       <div className="settings-side"><h2 id="cv-title">Resume</h2><p className="small muted">Saved as soon as you upload it, separate from the button above. Only you can open it, from this computer.</p></div>
       <div className="settings-main"><${Resume} resume=${me.resume} onChanged=${onSaved} /></div>
+    </section>
+
+    <section className="card settings" aria-labelledby="gd-title">
+      <div className="settings-side"><h2 id="gd-title">Glassdoor</h2><p className="small muted">Sign-in is optional. Glassdoor searches run in their own browser profile, separate from your normal Chrome. After a refusal, Glassdoor is left alone for a while; it shows here.</p></div>
+      <div className="settings-main"><${GlassdoorSignIn} /></div>
     </section>
   </div>`;
 }

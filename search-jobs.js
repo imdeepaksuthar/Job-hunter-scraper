@@ -6,6 +6,7 @@
  *   node search-jobs.js "laravel jobs posted in last week in india" --naukri --list batch7
  *   node search-jobs.js "laravel jobs posted in last week in india" --indeed --list batch7
  *   node search-jobs.js "laravel jobs posted in last week in india" --hirist --list batch7
+ *   node search-jobs.js "laravel jobs in india in last 24 hours" --glassdoor --list batch7
  *   node search-jobs.js "laravel jobs posted in last week in india" --linkedin --naukri --indeed --hirist --list batch7
  *
  * The other options (--max, --list, --headless, --no-sandbox) go to each site's script.
@@ -20,6 +21,7 @@ const SITES = {
   Naukri: { flags: ['--naukri', '--naukari'], script: 'naukri/naukri-jobs.js', without: ['--out'] },
   Indeed: { flags: ['--indeed'], script: 'indeed/indeed-jobs.js', without: ['--out'] },
   Hirist: { flags: ['--hirist'], script: 'hirist/hirist-jobs.js', without: ['--out'] },
+  Glassdoor: { flags: ['--glassdoor'], script: 'glassdoor/glassdoor-jobs.js', without: ['--out', '--no-external'] },
 };
 const TAKES_VALUE = ['--max', '--list', '--out'];
 
@@ -54,7 +56,7 @@ function run({ name, script, args }, label) {
 async function main() {
   const jobs = plan(process.argv.slice(2));
   if (!jobs.length || !jobs[0].args.length) {
-    console.log('Usage: node search-jobs.js "laravel jobs posted in last week in india" --linkedin --naukri --indeed --hirist [--list batch7] [--max 50]\nUse one or more of the site flags.');
+    console.log('Usage: node search-jobs.js "laravel jobs posted in last week in india" --linkedin --naukri --indeed --hirist --glassdoor [--list batch7] [--max 50]\nUse one or more of the site flags.');
     process.exit(1);
   }
   process.on('SIGINT', () => {}); // Ctrl+C also reaches the searches; wait until they have closed Chrome

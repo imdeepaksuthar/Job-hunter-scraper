@@ -20,7 +20,7 @@ function useTheme() {
 
 // ---------- live data ----------
 function useData() {
-  const [state, setState] = useState({ workers: [], queue: {}, lists: {}, count: 0, applied: 0, updated: 0 });
+  const [state, setState] = useState({ server: null, workers: [], queue: {}, lists: {}, count: 0, applied: 0, updated: 0 });
   const [jobs, setJobs] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -168,6 +168,7 @@ function App() {
         <button type="button" className="btn btn-accent" onClick=${() => setNewSearch(true)} aria-label="New search"><${Icon} name="add" size=${14} /><span className="hide-xs">New search</span></button>
         ${!loaded || running ? html`<div className=${`top-progress ${loaded ? 'is-running' : ''}`} title=${loaded ? `${running} search${running === 1 ? '' : 'es'} running` : 'Loading'} aria-hidden="true"><span></span></div>` : null}
       </header>
+      ${!offline && (state.server === undefined || (state.server && state.server.stale)) ? html`<div className="offline" role="alert"><b>Restart the web page to use the latest version.</b> Its server is older than the files on disk, so new parts (such as a new site) are left out of searches. Press Ctrl+C in its terminal, then run <code>npm run web</code>.</div>` : null}
       ${offline ? html`<div className="offline" role="alert"><b>Can't reach the Job Hunter server.</b> Start it with <code>npm run web</code> in the project folder. This page reconnects by itself and keeps what you typed.</div>` : null}
       <main id="main" tabIndex="-1">${body}</main>
     </div>

@@ -72,7 +72,7 @@ export function useMedia(query) {
 
 // ---------- sites, apply buttons, salary ----------
 
-export const SITES = [['linkedin', 'LinkedIn'], ['naukri', 'Naukri'], ['indeed', 'Indeed'], ['hirist', 'Hirist']];
+export const SITES = [['linkedin', 'LinkedIn'], ['naukri', 'Naukri'], ['indeed', 'Indeed'], ['hirist', 'Hirist'], ['glassdoor', 'Glassdoor']];
 export function siteName(source) {
   if (!source) return '';
   const s = SITES.find(([k]) => source.replace(/^in\./, '').startsWith(k));
@@ -92,7 +92,7 @@ export function applyInfo(j) {
 export function salaryDisplay(j) {
   const s = String(j.salary || '').trim();
   if (!s || /^not (shown|disclosed|stated)/i.test(s)) return { text: s || '—', converted: false, missing: true };
-  const yearly = j.source === 'naukri' || j.source === 'hirist' || (j.source === 'indeed' && j.salary_type === 'YEARLY' && !j.salary_flag);
+  const yearly = j.source === 'naukri' || j.source === 'hirist' || (j.source === 'indeed' && j.salary_type === 'YEARLY' && !j.salary_flag) || (j.source === 'glassdoor' && !!j.salary_type && !j.salary_flag);
   if (!yearly || !s.includes('₹') || /month|week|day|hour/i.test(s)) return { text: s, converted: false };
   const n = (s.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((x) => Number(x.replace(/,/g, ''))).filter((x) => x >= 10000);
   if (!n.length || n.length > 2) return { text: s, converted: false };

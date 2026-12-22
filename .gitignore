@@ -16,6 +16,7 @@ linkedin-links*.json
 # browser sign-ins: never upload
 linkedin-profile/
 chrome-profiles/
+glassdoor-profile/
 
 # private notes and settings
 *-master-prompt.md

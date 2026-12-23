@@ -227,7 +227,8 @@ const jobPages = (requests) => requests.filter((r) => r.startsWith('/job-listing
       const m = row('1009');
       assert.deepStrictEqual([m.min_exp, m.max_exp, m.posted, m.location], ['1', 3, '1 hour ago', 'Jaipur, Rajasthan, India'], 'the job from "Load more"');
       assert.strictEqual(row('1003'), undefined, 'not about Laravel or PHP: left out');
-      assert.ok(db.open().prepare("SELECT 1 FROM skipped_jobs WHERE key = 'glassdoor:1003'").get());
+      assert.ok(db.open().prepare("SELECT 1 FROM unmatched_jobs WHERE key = 'glassdoor:1003'").get(), 'remembered as left out for this skill list');
+      assert.ok(!db.open().prepare("SELECT 1 FROM skipped_jobs WHERE key = 'glassdoor:1003'").get(), 'not skipped for ever: another search may want it');
       const n = db.open().prepare("SELECT * FROM jobs WHERE key = 'naukri:221225000111'").get();
       assert.deepStrictEqual([n.source, n.title, n.applied, n.notes, n.list, n.glassdoor_job_id, n.key_skills, n.employment_type, n.salary, n.apply_type, n.naukri_job_id],
         ['naukri', 'Backend Developer', 1, 'my note', 'batch7', '1008', 'Symfony', 'Full Time', 'Not disclosed', 'naukri', '221225000111']);

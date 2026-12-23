@@ -72,23 +72,33 @@ function parseArgs(argv) {
   return opts;
 }
 
-// "vue.js jobs posted in last week in india" -> { keywords, location, seconds }
-function parseQuery(text) {
-  const DAY = 86400;
-  const unit = { hour: 3600, day: DAY, week: 7 * DAY, month: 30 * DAY };
-  let s = ` ${text} `;
-  let seconds = null;
-
-  const time =
-    /\s(?:posted\s+)?(?:(?:in|within|from|during)\s+)?(?:the\s+)?(?:last|past)\s+(?:(\d+)\s+)?(hour|day|week|month)s?(?=\s)/i;
-  const m = s.match(time);
-  if (m) {
-    seconds = Number(m[1] || 1) * unit[m[2].toLowerCase()];
-    s = s.replace(time, ' ');
-  } else if (/\s(?:posted\s+)?today(?=\s)/i.test(s)) {
-    seconds = DAY;
-    s = s.replace(/\s(?:posted\s+)?today(?=\s)/i, ' ');
+// How recent: "last 24 hours", "past 3 days", "last 24 hrs", "posted within 24h", "posted 3 days", "… 24 hours" at the end,
+// "today" (1 day), "yesterday" (2 days), "this week", "this month". A bare number counts only after posted/in/within or
+// at the end, so "6 months internship" stays a keyword. -> { seconds, rest } (rest: the text without these words)
+function readTime(s) {
+  const U = '(hours?|hrs?|h|days?|weeks?|wks?|months?)';
+  const PRE = '\\s(?:posted\\s+)?(?:(?:in|within|from|during)\\s+)?(?:the\\s+)?';
+  const unit = (u) => ({ h: 3600, d: 86400, w: 7 * 86400, m: 30 * 86400 })[u.toLowerCase()[0]];
+  const WORDS = { today: 1, yesterday: 2, 'this week': 7, 'this month': 30 };
+  const tries = [
+    [new RegExp(PRE + '(?:last|past)\\s+(?:(\\d+)\\s*)?' + U + '(?=\\s)', 'i'), (m) => Number(m[1] || 1) * unit(m[2])],
+    [new RegExp('\\s(?:posted\\s+(?:(?:in|within|from|during)\\s+)?|(?:in|within|from|during)\\s+)(?:the\\s+)?(\\d+)\\s*' + U + '(?=\\s)', 'i'), (m) => Number(m[1]) * unit(m[2])],
+    [new RegExp('\\s(\\d+)\\s*' + U + '\\s*$', 'i'), (m) => Number(m[1]) * unit(m[2])],
+    [/\s(?:posted\s+)?(today|yesterday|this\s+week|this\s+month)(?=\s)/i, (m) => WORDS[m[1].toLowerCase().replace(/\s+/, ' ')] * 86400],
+  ];
+  for (const [re, secs] of tries) {
+    const m = s.match(re);
+    if (m && secs(m) > 0) return { seconds: secs(m), rest: s.replace(re, ' ') };
   }
+  return { seconds: null, rest: s };
+}
+
+// "vue.js jobs posted in last week in india" -> { keywords, location, seconds }
+// public/js/query.js readQuery() reads the same way (test/query.js checks it).
+function parseQuery(text) {
+  const time = readTime(` ${text} `);
+  const seconds = time.seconds;
+  let s = time.rest;
 
   let location = '';
   const loc = s.match(/^(.*)\sin\s+(.+?)\s*$/i); // the last " in ..." is the place
@@ -114,21 +124,23 @@ class Blocked extends Error {}
 
 const SITE = 'linkedin.com';
 
-// Opens a page when it is this terminal's turn. Waits and retries when LinkedIn says "too many requests",
-// and stops the run if LinkedIn asks for a sign-in or a security check.
+// Opens a page when it is this terminal's turn. Stops the run at once, with no retry, when LinkedIn
+// refuses (401, 403), says "too many requests" (429, 999) or asks for a sign-in or a security check.
+// Other terminals searching LinkedIn then wait 15 minutes too. Saved jobs are kept.
+const REFUSED = [401, 403, 429, 999];
 async function open(page, url) {
-  for (let attempt = 1; ; attempt++) {
-    await waitTurn(SITE, delayMs);
-    const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    const status = res ? res.status() : 0;
-    if (/\/(authwall|checkpoint|uas\/login|login)/.test(new URL(page.url()).pathname)) {
-      throw new Blocked('LinkedIn is asking for a sign-in or security check.');
-    }
-    if (status !== 429 && status !== 999) return status;
-    if (attempt === 3) throw new Blocked('LinkedIn is limiting requests. Try again later.');
-    console.log(`  LinkedIn asked to slow down, all terminals wait ${attempt} min...`);
-    slowDown(SITE, attempt * 60000);
+  await waitTurn(SITE, delayMs);
+  const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  const status = res ? res.status() : 0;
+  if (/\/(authwall|checkpoint|uas\/login|login)/.test(new URL(page.url()).pathname)) {
+    slowDown(SITE, 15 * 60000);
+    throw new Blocked('LinkedIn is asking for a sign-in or security check.');
   }
+  if (REFUSED.includes(status)) {
+    slowDown(SITE, 15 * 60000);
+    throw new Blocked(`LinkedIn refused the page (HTTP ${status}). Try again in 15 minutes or later.`);
+  }
+  return status;
 }
 
 const readCards = (page) =>

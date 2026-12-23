@@ -70,9 +70,13 @@ function clock(ms) {
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('en-IN', { weekday: 'short' })}, ${time}`;
 }
 
-// match: the skill check (lib/match.js), on top of mustMatch. Job pages stay capped at --max: no extra pages are read.
-async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, match = M.matcher('', 'off'), allowLocal = false, pauseMs = { jobPages: 24 * 3600000, site: 3600000 } } = {}) {
+// match: the skill check (lib/match.js). mustMatch (config.js) is used only when the search names no known skill
+// (and the skill check is not off): a "react" search must not keep only PHP jobs. Job pages stay capped at --max.
+async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, match = M.matcher('', 'most'), allowLocal = false, pauseMs = { jobPages: 24 * 3600000, site: 3600000 } } = {}) {
   const log = ctx.log;
+  const must = mustMatch && !match.active && match.mode !== 'off' ? mustMatch : null;
+  const rule = must ? `must:${must}` : match.rule; // a left-out job is remembered for this rule only
+  const remember = match.active || must;
   // After a refusal Glassdoor is left alone for a while, instead of being asked again by every run.
   const sitePause = store.paused('site');
   if (sitePause) {
@@ -126,8 +130,8 @@ async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, match =
       if (!C.inWindow(C.parseAge(card.age), q.seconds, { siteFiltered: found.siteFiltered })) { why.old++; continue; }
       if (!inPlace(card.location, q.location)) { why.place++; continue; }
       if (store.isKnown(id)) { why.known++; continue; } // not opened: saved before
-      if (match.active && db.wasUnmatched(`${store.SOURCE}:${id}`, match.rule)) { why.unmatched++; continue; } // left out by this skill check before
-      cards.push({ id, url, card, titleMatches: mustMatch.test(card.title) && match.check(card.title).keep });
+      if (remember && db.wasUnmatched(`${store.SOURCE}:${id}`, rule)) { why.unmatched++; continue; } // left out by this check before
+      cards.push({ id, url, card, titleMatches: (!must || must.test(card.title)) && match.check(card.title).keep });
     }
     const left = [why.known && `${why.known} already saved`, why.old && `${why.old} older than the search asks`, why.place && `${why.place} in another place`, why.partner && `${why.partner} with a /partner/ link (robots.txt)`, why.unmatched && `${why.unmatched} left out by the skill check before`].filter(Boolean);
     log(`  ${cards.length} new jobs to read${left.length ? `; left out: ${left.join(', ')}` : ''}`);
@@ -161,9 +165,10 @@ async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, match =
       pending = pending.filter((p) => p.id !== c.id);
       if (job.gone) { log(`${at} no longer on Glassdoor: ${c.url}`); continue; }
       const record = C.toRecord({ card: c.card, job, url: c.url });
-      if (!C.matches(mustMatch, record.title, record.description, record.keySkills)) {
-        store.skip(c.id, `does not match ${mustMatch}`);
-        log(`${at} left out, does not match ${mustMatch}: ${record.title} – ${record.company}`);
+      if (must && !C.matches(must, record.title, record.description, record.keySkills)) {
+        saved.leftOut++;
+        db.markUnmatched(`${store.SOURCE}:${c.id}`, rule, record.title, `does not match ${must}`);
+        log(`${at} left out, does not match ${must}: ${record.title} – ${record.company}`);
         continue;
       }
       const check = match.check(record.title, record.keySkills, record.description);

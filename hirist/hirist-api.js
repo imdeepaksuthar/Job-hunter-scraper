@@ -46,7 +46,7 @@ async function ask(page, address) {
 // Hirist matches any single word: "laravel developer" returns every developer job.
 // "developer" and "programmer" are therefore left out when another word remains.
 function searchWords(keywords) {
-  const short = keywords.replace(/\b(developers?|programmers?)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const short = keywords.replace(/,/g, ' ').replace(/\b(developers?|programmers?)\b/gi, ' ').replace(/\s+/g, ' ').trim(); // "PHP, Laravel" is searched as before: PHP Laravel
   return short || keywords;
 }
 

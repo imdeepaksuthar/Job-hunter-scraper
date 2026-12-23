@@ -17,10 +17,12 @@ export const TABS = [
   ['ahmedabad', 'Ahmedabad', (j) => locMatch(j, 'ahmedabad')],
 ];
 
+// The same as groupKey() in lib/parse.js: no company (or an old "|title" key) means the row stands alone.
+const groupKey = (j) => (j.same_key && !j.same_key.startsWith('|') && !j.same_key.endsWith('|') ? j.same_key : `row:${j.key}`);
 function dedupe(rows) { // same company + title from two sites: keep the newest
   const best = new Map();
-  rows.forEach((j) => { const b = best.get(j.same_key); if (!b || (j.days_ago ?? 9999) < (b.days_ago ?? 9999)) best.set(j.same_key, j); });
-  return rows.filter((j) => best.get(j.same_key) === j);
+  rows.forEach((j) => { const k = groupKey(j); const b = best.get(k); if (!b || (j.days_ago ?? 9999) < (b.days_ago ?? 9999)) best.set(k, j); });
+  return rows.filter((j) => best.get(groupKey(j)) === j);
 }
 
 // p: the address options. Without the tab, for the tab counts.
@@ -233,7 +235,7 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
   const counts = useMemo(() => Object.fromEntries(TABS.map(([t, , f]) => [t, base.filter(f).length])), [base]);
   const rows = useMemo(() => {
     const f = TABS.find(([t]) => t === tab)[2];
-    const col = COLUMNS.find((c) => c.id === sort.key) || COLUMNS.find((c) => c.id === 'posted');
+    const col = COLUMNS.find((c) => c.id === sort.key && c.sort) || COLUMNS.find((c) => c.id === 'posted'); // a saved sort on a column that cannot sort falls back to Posted
     const val = sort.key === 'job' ? (j) => `${j.title} ${j.company}`.toLowerCase() : (j) => { const v = col.sort(j); return v == null || v === '' ? null : typeof v === 'string' ? v.toLowerCase() : v; };
     return base.filter(f).map((j) => [j, val(j)]).sort(([, x], [, y]) => (x === y ? 0 : x == null ? 1 : y == null ? -1 : (x < y ? -1 : 1) * (sort.desc ? -1 : 1))).map(([j]) => j);
   }, [base, tab, sort]);
@@ -260,7 +262,10 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
 
   // selection
   const visibleKeys = rows.map((j) => j.key);
-  const chosen = jobs.filter((j) => selected.has(j.key));
+  // Bulk actions change only the selected rows you can see; rows hidden by a filter or tab are left alone.
+  const chosen = rows.filter((j) => selected.has(j.key));
+  const hiddenChosen = selected.size - chosen.length;
+  const bulk = async (applied) => { if (await onBulk(chosen, applied)) setSelected(new Set()); };
   const allOn = visibleKeys.length > 0 && visibleKeys.every((k) => selected.has(k));
   const toggleAll = () => setSelected(allOn ? new Set([...selected].filter((k) => !visibleKeys.includes(k))) : new Set([...selected, ...visibleKeys]));
   const toggleOne = (k) => { const n = new Set(selected); if (n.has(k)) n.delete(k); else n.add(k); setSelected(n); };
@@ -371,12 +376,12 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
     </div>
     ${chips.length ? html`<div className="chips-row" aria-label="Active filters">${chips.map(([k, label]) => html`<span key=${k} className="filter-chip">${label}<button type="button" onClick=${() => set(k, undefined)} aria-label=${`Remove filter: ${label}`}><${Icon} name="close" size=${12} /></button></span>`)}<button type="button" className="btn-text" onClick=${clearFilters}>Clear filters</button></div>` : null}
     ${selected.size ? html`<div className="bulkbar" role="region" aria-label="Selected jobs">
-      <span className="num"><b>${selected.size}</b> selected</span>
-      <button type="button" className="btn btn-sm" onClick=${() => onBulk(chosen, true)}>Mark applied</button>
-      <button type="button" className="btn btn-sm" onClick=${() => onBulk(chosen, false)}>Mark not applied</button>
-      <button type="button" className="btn btn-sm" onClick=${() => exportCsv(chosen, 'selected-jobs')}>Export selected (CSV)</button>
+      <span className="num"><b>${chosen.length}</b> selected${hiddenChosen ? html` <span className="muted">(${hiddenChosen} more hidden by the filters: not changed)</span>` : null}</span>
+      <button type="button" className="btn btn-sm" disabled=${!chosen.length} onClick=${() => bulk(true)}>Mark applied</button>
+      <button type="button" className="btn btn-sm" disabled=${!chosen.length} onClick=${() => bulk(false)}>Mark not applied</button>
+      <button type="button" className="btn btn-sm" disabled=${!chosen.length} onClick=${() => exportCsv(chosen, 'selected-jobs')}>Export selected (CSV)</button>
       <button type="button" className="btn-text" onClick=${() => setSelected(new Set())}>Clear selection</button>
-      <button type="button" className="btn btn-sm btn-danger bulk-delete" onClick=${() => askDelete(chosen)}><${Icon} name="trash" size=${14} />Delete selected</button>
+      <button type="button" className="btn btn-sm btn-danger bulk-delete" disabled=${!chosen.length} onClick=${() => askDelete(chosen)}><${Icon} name="trash" size=${14} />Delete selected</button>
     </div>` : null}
     ${body}
     ${open ? html`<${Drawer} j=${open} onClose=${closeJob} onToggle=${onToggle} onApply=${onApply} onDelete=${askDelete} />` : null}

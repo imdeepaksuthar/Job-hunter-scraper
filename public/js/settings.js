@@ -23,11 +23,37 @@ function check(k, v) {
   return '';
 }
 
+// Known names (from GET /api/tech-names) that fit what is typed, best first: the name or one of its spellings
+// typed in full, then names that start with it, then spellings that start with it, then names that contain it.
+function suggestFor(text, names, have) {
+  const t = text.trim().toLowerCase();
+  if (!t || !names) return [];
+  const taken = new Set(have.map((x) => x.toLowerCase()));
+  const out = [];
+  for (const n of names) {
+    const name = n.name.toLowerCase();
+    if (taken.has(name)) continue;
+    const via = n.aliases.find((a) => a.startsWith(t));
+    const rank = name === t || n.aliases.includes(t) ? 0 : name.startsWith(t) ? 1 : via ? 2 : name.includes(t) ? 3 : -1;
+    if (rank >= 0) out.push({ name: n.name, rank, via: rank === 2 || (rank === 0 && name !== t) ? n.aliases.find((a) => a === t) || via : null });
+  }
+  return out.sort((a, b) => a.rank - b.rank || a.name.length - b.name.length || a.name.localeCompare(b.name)).slice(0, 8);
+}
+// A known name typed in full gets its usual spelling: nodejs -> Node.js, laravel -> Laravel.
+const usualName = (x, names) => {
+  const t = x.toLowerCase();
+  const n = names && names.find((k) => k.name.toLowerCase() === t || k.aliases.includes(t));
+  return n ? n.name : x;
+};
+
 // Words as chips. Enter (or a comma, when allowed) adds; Backspace in the empty box removes the last one.
 // Click a chip to rename it (Enter or leaving saves, Esc cancels, empty deletes); × deletes it.
 // validate(text) returns why a word cannot be used; flag(text) marks words saved earlier that have a problem.
-function TagInput({ id, value, onChange, placeholder, commas = true, describedBy, invalid, validate, flag, editable }) {
+// suggest: known names [{ name, aliases }]: a list under the box while typing (↑ ↓ to move, Enter or click to pick, Esc to close).
+function TagInput({ id, value, onChange, placeholder, commas = true, describedBy, invalid, validate, flag, editable, suggest }) {
   const [text, setText] = useState('');
+  const [active, setActive] = useState(null); // highlighted suggestion; null = the default one
+  const [listOpen, setListOpen] = useState(true);
   const [problem, setProblem] = useState('');
   const [editing, setEditing] = useState(-1);
   const [draft, setDraft] = useState('');
@@ -37,7 +63,7 @@ function TagInput({ id, value, onChange, placeholder, commas = true, describedBy
   const tidy = (x) => x.replace(/\s+/g, ' ').trim();
   const why = (x) => (validate ? validate(x) : '');
   const add = (raw) => {
-    const parts = String(raw).split(commas ? /[,\n]/ : /\n/).map(tidy).filter(Boolean);
+    const parts = String(raw).split(commas ? /[,\n]/ : /\n/).map(tidy).filter(Boolean).map((x) => usualName(x, suggest));
     if (!parts.length) return true;
     const bad = parts.map((x) => [x, why(x)]).find(([, w]) => w);
     if (bad) { setProblem(`“${bad[0]}”: ${bad[1]}`); return false; }
@@ -46,8 +72,16 @@ function TagInput({ id, value, onChange, placeholder, commas = true, describedBy
     onChange(next); setProblem('');
     return true;
   };
+  const list = listOpen && editing < 0 ? suggestFor(text, suggest, value) : [];
+  // The best match is picked by Enter, unless it only contains what was typed (then Enter adds the text as typed).
+  const current = active ?? (list.length && list[0].rank <= 2 ? 0 : -1);
+  const pick = (name) => { if (add(name)) { setText(''); setActive(null); } box.current && box.current.focus(); };
+  const typed = (v) => { setText(v); setProblem(''); setActive(null); setListOpen(true); };
   const key = (e) => {
-    if (e.key === 'Enter' || (commas && e.key === ',')) { e.preventDefault(); if (add(text)) setText(''); }
+    if (list.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); const n = list.length; setActive(((current < 0 ? (e.key === 'ArrowDown' ? -1 : 0) : current) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n); }
+    else if (list.length && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setListOpen(false); }
+    else if (e.key === 'Enter' && list.length && current >= 0) { e.preventDefault(); pick(list[current].name); }
+    else if (e.key === 'Enter' || (commas && e.key === ',')) { e.preventDefault(); if (add(text)) { setText(''); setActive(null); } }
     else if (e.key === 'Backspace' && !text && value.length) onChange(value.slice(0, -1));
   };
   const paste = (e) => { const t = e.clipboardData.getData('text'); if (/[,\n]/.test(t)) { e.preventDefault(); add(t); } };
@@ -68,7 +102,8 @@ function TagInput({ id, value, onChange, placeholder, commas = true, describedBy
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setProblem(''); stopEdit(true); }
   };
   const errId = `${id}-problem`;
-  return html`<div className="tags-wrap"><div className=${`tags ${invalid || problem ? 'is-invalid' : ''}`} onMouseDown=${(e) => { if (e.target === e.currentTarget) { e.preventDefault(); box.current.focus(); } }}>
+  const listId = `${id}-suggest`;
+  return html`<div className="tags-wrap"><div className="tags-box"><div className=${`tags ${invalid || problem ? 'is-invalid' : ''}`} onMouseDown=${(e) => { if (e.target === e.currentTarget) { e.preventDefault(); box.current.focus(); } }}>
     ${value.map((t, i) => {
       if (i === editing) {
         return html`<span key=${`edit-${i}`} className="tag tag-editing"><label htmlFor=${`${id}-edit`} className="sr-only">Rename ${t}</label>
@@ -79,8 +114,12 @@ function TagInput({ id, value, onChange, placeholder, commas = true, describedBy
         ${editable ? html`<button type="button" id=${`${id}-chip-${i}`} className="tag-text" onClick=${() => startEdit(i)} aria-label=${`Rename ${t}${note ? `. ${note}` : ''}`}>${note ? html`<${Icon} name="warn" size=${12} />` : null}${t}</button>` : t}
         <button type="button" className="tag-x" onClick=${() => onChange(value.filter((x) => x !== t))} aria-label=${`Delete ${t}`}><${Icon} name="close" size=${12} /></button></span>`;
     })}
-    <input ref=${box} id=${id} type="text" value=${text} onInput=${(e) => { setText(e.target.value); setProblem(''); }} onKeyDown=${key} onPaste=${paste} onBlur=${() => { if (add(text)) setText(''); }}
-      placeholder=${value.length ? '' : placeholder} aria-describedby=${[describedBy, problem ? errId : ''].filter(Boolean).join(' ') || undefined} aria-invalid=${invalid || problem ? 'true' : undefined} />
+    <input ref=${box} id=${id} type="text" value=${text} onInput=${(e) => typed(e.target.value)} onKeyDown=${key} onPaste=${paste} onBlur=${() => { if (add(text)) setText(''); setActive(null); }}
+      placeholder=${value.length ? '' : placeholder} aria-describedby=${[describedBy, problem ? errId : ''].filter(Boolean).join(' ') || undefined} aria-invalid=${invalid || problem ? 'true' : undefined}
+      autoComplete="off" ...${suggest ? { role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': list.length > 0, 'aria-controls': listId, 'aria-activedescendant': list.length && current >= 0 ? `${listId}-${current}` : undefined } : {}} />
+  </div>
+  ${list.length ? html`<ul id=${listId} className="suggest" role="listbox" aria-label="Suggestions">${list.map((s, i) => html`<li key=${s.name} id=${`${listId}-${i}`} role="option" aria-selected=${i === current}
+      onMouseDown=${(e) => { e.preventDefault(); pick(s.name); }} onMouseEnter=${() => setActive(i)}><span>${s.name}</span>${s.via ? html`<span className="muted small">${s.via}</span>` : null}</li>`)}</ul>` : null}
   </div>
   ${problem ? html`<div id=${errId} className="field-error" role="alert">${problem}</div>` : null}</div>`;
 }
@@ -236,6 +275,8 @@ function Resume({ resume, onChanged }) {
 
 export function SettingsPage({ me, onSaved }) {
   const [form, setForm] = useState(null);
+  const [techNames, setTechNames] = useState(null); // known names, suggested in Tech stack
+  useEffect(() => { api('/api/tech-names').then((r) => { if (Array.isArray(r)) setTechNames(r); }).catch(() => {}); }, []);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState('');
@@ -340,14 +381,15 @@ export function SettingsPage({ me, onSaved }) {
       <section className="card settings" aria-labelledby="kw-title">
         <div className="settings-side"><h2 id="kw-title">Job keywords</h2><p className="small muted">What you are looking for. Your tech stack is the list of skills in New search and is highlighted on the Jobs page. Saved searches and locations appear in New search too. Changes show there after you save.</p></div>
         <div className="settings-main">
-          ${tags('keywords', 'Tech stack', 'Press Enter or a comma after each one. Click a skill to rename it, × to delete it. Up to 50. New search shows them in this order; the Jobs page highlights them.', 'Laravel, PHP, Vue.js…', true, { validate: techProblem, flag: techFlag })}
+          ${tags('keywords', 'Tech stack', 'Type a skill: known names are suggested (↑ ↓ and Enter, or click). Press Enter or a comma after each one. Click a skill to rename it, × to delete it. Up to 50. New search shows them in this order; the Jobs page highlights them.', 'Laravel, PHP, Vue.js…', true, { validate: techProblem, flag: techFlag, suggest: techNames })}
           ${tags('searches', 'Saved searches', 'Press Enter after each one. They become one-click choices in New search.', 'laravel jobs posted in last week in india', false)}
           ${tags('locations', 'Preferred locations', 'Suggested for Location in New search.', 'Remote, Ahmedabad…')}
           <div className="grid2">
             <fieldset className="field"><legend>Work mode</legend>
               <div className="row">${MODES.map(([v, l]) => html`<label key=${v} className="check"><input type="checkbox" checked=${form.workModes.includes(v)} onChange=${(e) => toggle('workModes', v, e.target.checked)} /> ${l}</label>`)}</div></fieldset>
-            <fieldset className="field"><legend>Sites to tick in New search</legend>
-              <div className="row">${SITES.map(([v, l]) => html`<label key=${v} className="check"><input type="checkbox" checked=${form.sites.includes(v)} onChange=${(e) => toggle('sites', v, e.target.checked)} /> ${l}</label>`)}</div></fieldset>
+            <fieldset className="field" aria-describedby="set-sites-help"><legend>Sites in New search</legend>
+              <div className="row">${SITES.map(([v, l], i) => html`<label key=${v} className="check"><input type="checkbox" id=${i ? undefined : 'set-sites'} checked=${form.sites.includes(v)} onChange=${(e) => toggle('sites', v, e.target.checked)} /> ${l}</label>`)}</div>
+              <div id="set-sites-help" className="help">New search shows only these sites. None ticked: it shows all of them.</div></fieldset>
           </div>
         </div>
       </section>

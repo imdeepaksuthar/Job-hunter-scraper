@@ -28,7 +28,7 @@ module.exports = {
   glassdoor: {
     maxJobPages: 25, // job pages opened per run (--max can lower it)
     loadMore: 0, // "Load more" clicks on the search page, 30 more jobs each (--load-more N)
-    mustMatch: /\b(laravel|php)\b/i, // kept only when the title, description or skills match
+    mustMatch: /\b(laravel|php)\b/i, // only for a search that names no known skill: then kept only when title, description or skills match
     delayMs: [6000, 12000], // random wait between two Glassdoor pages, shared by all terminals
     retryWaitsMs: [10000, 20000], // waits before the 2nd and 3rd try of a page that failed to load
     profileDir: 'glassdoor-profile', // your own browser profile for Glassdoor (npm run glassdoor:login)

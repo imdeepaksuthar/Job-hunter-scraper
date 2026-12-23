@@ -140,7 +140,9 @@ function save(record, { list = null, query = null, raw = null, match = null } = 
 function isKnown(id) {
   const row = db.open().prepare('SELECT source, status FROM jobs WHERE glassdoor_job_id = ?').get(String(id));
   if (row && (row.source !== SOURCE || row.status !== 'list only')) return true;
-  return !!db.open().prepare('SELECT 1 FROM skipped_jobs WHERE key = ?').get(`${SOURCE}:${id}`);
+  // Only "same job as …" skips last. Older versions also skipped jobs here that did not match laravel|php,
+  // for every later search; those are read again now (the skill check remembers its own, per search).
+  return !!db.open().prepare("SELECT 1 FROM skipped_jobs WHERE key = ? AND COALESCE(reason, '') NOT LIKE 'does not match%'").get(`${SOURCE}:${id}`);
 }
 function skip(id, reason) {
   db.tx((d) => d.prepare('INSERT OR REPLACE INTO skipped_jobs (key, reason, at) VALUES (?,?,?)').run(`${SOURCE}:${id}`, reason, nowIso()));

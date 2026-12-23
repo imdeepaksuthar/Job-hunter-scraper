@@ -10,7 +10,7 @@ import { readQuery, writeQuery, WINDOWS, hasTerm, addTerm, dropTerm, badTerm } f
 export function NewSearchPanel({ lists, onClose, profile }) {
   // Sites: what you used last time; the first time, the sites chosen in Settings.
   const mySites = profile && profile.sites && profile.sites.length ? Object.fromEntries(SITES.map(([s]) => [s, profile.sites.includes(s)])) : { linkedin: true, naukri: true };
-  const [f, setF] = useState(() => ({ query: '', ...mySites, list: '', max: '10', ...LS.get('search', {}) }));
+  const [f, setF] = useState(() => ({ query: '', ...mySites, list: '', max: '10', match: 'most', ...LS.get('search', {}) }));
   const saved = profile && profile.searches ? profile.searches : [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -57,7 +57,16 @@ export function NewSearchPanel({ lists, onClose, profile }) {
   };
   const noSite = !SITES.some(([s]) => f[s]);
   const q = f.query.trim();
-  const noWords = !!q && !readQuery(q).keywords; // only a place or a time: the sites need a job or skill
+  const keywords = readQuery(q).keywords;
+  const noWords = !!q && !keywords; // only a place or a time: the sites need a job or skill
+  // What the skill check will look for in each job (read by the server, the same way the searches read it).
+  const [check, setCheck] = useState(null);
+  useEffect(() => {
+    if (!keywords) { setCheck(null); return undefined; }
+    let live = true;
+    const t = setTimeout(() => api('/api/match/preview', { keywords, mode: f.match }).then((r) => { if (live) setCheck(r.error ? null : r); }).catch(() => live && setCheck(null)), 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [keywords, f.match]);
   return html`<div className="overlay" onMouseDown=${(e) => { if (e.target === e.currentTarget) close(); }}>
     <form className="panel" role="dialog" aria-modal="true" aria-labelledby="ns-title" onSubmit=${start} onKeyDown=${onKey}>
       <div className="panel-head"><h2 id="ns-title">New search</h2><button type="button" className="btn btn-icon" onClick=${close} aria-label="Close"><${Icon} name="close" /></button></div>
@@ -71,6 +80,16 @@ export function NewSearchPanel({ lists, onClose, profile }) {
         <fieldset className="field"><legend>Sites</legend>
           <div className="row">${SITES.map(([s, name]) => html`<label key=${s} className="check"><input type="checkbox" checked=${!!f[s]} onChange=${(e) => set(s, e.target.checked)} /> ${name}</label>`)}</div>
           ${noSite ? html`<div className="help warn-text">Choose at least one site.</div>` : null}</fieldset>
+        <div className="field"><label htmlFor="ns-match">Keep jobs that name</label>
+          <select id="ns-match" value=${f.match || 'most'} onChange=${(e) => set('match', e.target.value)} aria-describedby="ns-match-help">
+            <option value="most">Most of the skills, or one in the job title (recommended)</option>
+            <option value="any">Any one of the skills</option>
+            <option value="all">Every skill</option>
+            <option value="off">Anything: keep every job the site shows</option>
+          </select>
+          <div id="ns-match-help" className=${`help ${check && !check.skills.length && f.match !== 'off' ? 'warn-text' : ''}`}>${!check ? 'The sites also show loosely related jobs; each job’s title, skills and description are checked against the skills in your search text.'
+            : !check.skills.length && f.match !== 'off' ? 'No known skill in the search text, so every job the site shows is kept. Add a skill such as Laravel or PHP.'
+            : html`${check.text.charAt(0).toUpperCase()}${check.text.slice(1)}${f.match !== 'off' ? ` Max jobs counts these; up to ${check.readFactor}× as many are opened to find them (Glassdoor keeps its own page limit).` : ''}`}</div></div>
         <div className="grid2">
           <div className="field"><label htmlFor="ns-list">List name</label><input id="ns-list" type="text" list="ns-lists" value=${f.list} onInput=${(e) => set('list', e.target.value)} placeholder="batch8" />
             <datalist id="ns-lists">${Object.keys(lists).map((l) => html`<option key=${l} value=${l} />`)}</datalist></div>
@@ -104,7 +123,7 @@ function Refine({ query, onChange, profile, onManage }) {
   const days = parts.seconds ? Math.ceil(parts.seconds / 86400) : 0;
   return html`<fieldset className="field"><legend>Tech stack</legend>
       ${tech.length ? html`<div className="pills" role="group" aria-describedby="ns-tech-help">${tech.map((t) => { const on = hasTerm(parts.keywords, t); return html`<button key=${t} type="button" className=${`pill ${on ? 'on' : ''}`} aria-pressed=${on} onClick=${() => toggle(t)}>${on ? html`<${Icon} name="check" size=${12} />` : null}${t}</button>`; })}</div>
-        <div id="ns-tech-help" className="help">Each skill you pick narrows the search, so one or two find the most jobs. <a href="#/settings?focus=keywords" onClick=${manage}>Manage in Settings</a></div>`
+        <div id="ns-tech-help" className="help">Sites search for every word; jobs that name too few of these skills are left out (see Keep jobs below). <a href="#/settings?focus=keywords" onClick=${manage}>Manage in Settings</a></div>`
       : html`<div className="empty-tech"><span className="muted">No tech stack yet.</span> <a href="#/settings?focus=keywords" onClick=${manage}>Add your skills in Settings</a><span className="muted">; they show here as one-click choices.</span></div>`}</fieldset>
     <div className="grid2">
       <div className="field"><label htmlFor="ns-loc">Location</label><input id="ns-loc" type="text" list="ns-places" value=${locDraft ?? parts.location} placeholder="Any place"

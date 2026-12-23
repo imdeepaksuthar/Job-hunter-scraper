@@ -225,6 +225,7 @@ function toIndeedRow({ card = {}, detail = null, gone = false, apply = null, ext
       scraped_at: new Date(now).toISOString(),
     },
     raw: { card, detail, external },
+    text: [description, sameJob.description].filter(Boolean).join('\n'), // for the skill check
   };
 }
 

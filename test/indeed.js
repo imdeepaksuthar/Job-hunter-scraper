@@ -95,7 +95,7 @@ const detailOf = (over = {}, info = {}) => inPage({ _initialData: { viewJobClien
   db.addLinks(['https://in.indeed.com/viewjob?jk=6e11c51dcd12bbba']);
   assert.ok(!db.queueStats().queued, 'worker.js knows the same job');
   const csv = sheet.toCsv(db.listJobs());
-  assert.ok(csv.split('\r\n')[0].endsWith('"Scraped At","Indeed URL","Indeed Job Key","Job Type","Salary Type","Salary Source","Salary Flag","Company Rating","Sponsored","Hirist URL","Hirist Job ID","Recruiter Actions","Work From Home","Crawled","Glassdoor URL","Glassdoor Job ID"'));
+  assert.ok(csv.split('\r\n')[0].endsWith('"Scraped At","Indeed URL","Indeed Job Key","Job Type","Salary Type","Salary Source","Salary Flag","Company Rating","Sponsored","Hirist URL","Hirist Job ID","Recruiter Actions","Work From Home","Crawled","Glassdoor URL","Glassdoor Job ID","Skill Match %","Matched Skills","Missing Skills"'));
   assert.ok(csv.includes('"Indeed","EXTERNAL"') && csv.includes('"Company Site"') === false);
   const apply = sheet.COLUMNS[1];
   assert.deepStrictEqual([apply.value(db.listJobs()[0]), apply.value({ source: 'indeed', apply_type: 'indeed', apply_url: 'x' }), apply.value({ source: 'in.indeed.com' })], ['Company Site', 'Indeed Apply', '']);

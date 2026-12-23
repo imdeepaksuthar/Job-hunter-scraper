@@ -41,6 +41,21 @@ Press **New search** (top right, on every page), type for example `laravel jobs 
 
 Instead of typing it all, you can build the search text in the same panel: click skills under **Tech stack** (the list you keep in **Settings → Tech stack**, in your order; **Manage in Settings** takes you there), type a **Location**, and choose **Posted within** (any time, or the last 24 hours, 3, 7, 15 or 30 days: the periods Naukri offers, so every site uses the same one). The search text updates as you click and is exactly what is searched; you can still edit it by hand.
 
+**Skill check (more accurate results).** The sites also show loosely related jobs: a "Laravel" search on Naukri gave 50 jobs, of which only 20 named Laravel (the rest were Python, Angular, Java…). So every site checks each job's title, skills and description against the technologies in your search text ("Laravel PHP CSS" → Laravel, PHP, CSS) before saving it. Choose what to keep under **Keep jobs that name** in **New search** (`--match` in the terminal):
+
+| Choice | `--match` | Kept |
+|---|---|---|
+| Most of the skills, or one in the job title (default) | `most` | at least half of them (2 of 3), or any of them in the title |
+| Any one of the skills | `any` | at least one |
+| Every skill | `all` | all of them (the title alone does not count) |
+| Anything | `off` | every job the site shows, as before |
+
+- The panel shows which skills it found in the text. A search with no known technology ("full stack developer") keeps every job; add your own names in `extraTech` in `config.js`.
+- **Max jobs per site** counts matching jobs. To find them, up to twice as many jobs are opened (`match.readFactor` in `config.js`), with the jobs whose title or list entry already names a skill first. Glassdoor keeps its own limit of 25 job pages.
+- Jobs that are left out are not saved, and the same search does not open them again; a search for other skills still does. The terminal says why: `left out, names only CSS: Web Developer – …`, and the Searches page shows how many.
+- The Jobs page has a **Skill match** column (100% = names every skill; hover for the missing ones), and the job drawer and the Excel / CSV exports have **Skill Match %**, **Matched Skills** and **Missing Skills**. Jobs saved before this was added show "—".
+- The sites themselves still search for every word you type. Indeed asks for all of them, so fewer skills there find more jobs.
+
 **Without automatic reading**
 
 In the **New search** panel, type the search text and press **LinkedIn / Naukri / Indeed / Hirist / Glassdoor ↗** under "Or search yourself". The site's own search opens in your browser (Hirist opens its home page). When you like a job, press **Add jobs** on the Jobs page and copy its details into **Enter manually**. The app finds the technologies and years of experience in the text you paste.
@@ -55,7 +70,7 @@ node search-jobs.js "laravel jobs posted in last week in india" --hirist --list 
 node search-jobs.js "laravel jobs posted in last week in india" --linkedin --naukri --indeed --hirist --list batch7
 ```
 
-`--max 20` stops after 20 jobs **per site**. `--headless` hides the Chrome window for LinkedIn and Hirist. Naukri refuses a hidden window.
+`--max 20` stops after 20 matching jobs **per site**. `--match most|any|all|off` sets the skill check (above). `--headless` hides the Chrome window for LinkedIn and Hirist. Naukri refuses a hidden window.
 
 **Several terminals:** run the command again in another terminal with another search. See **Speed and limits** below.
 
@@ -275,6 +290,7 @@ glassdoor/
   glassdoor-clean.js         page facts -> one clean record (salary, experience, age, place)
   glassdoor-store.js         saves records (also for POST /api/glassdoor/jobs)
 lib/robots.js        reads robots.txt rules
+lib/match.js         the skill check: which searched skills a job names, and whether it is kept
 config.js            settings: waiting times, jobs per run, extra technologies
 worker.js            reads queued links from any site (run several)
 add-links.js         adds links to the queue (also: require('./add-links').addLinks(urls, list))

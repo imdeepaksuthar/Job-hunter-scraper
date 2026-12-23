@@ -11,6 +11,7 @@ const { searchAddress, addJob } = require('./lib/by-hand');
 const profile = require('./lib/profile');
 const glassdoorStore = require('./glassdoor/glassdoor-store');
 const glassdoorSignin = require('./glassdoor/glassdoor-signin');
+const match = require('./lib/match');
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -68,6 +69,12 @@ const routes = {
     return { server: serverInfo(), workers: db.listWorkers(), queue: db.queueStats(), lists, count: jobs.length, applied: jobs.filter((j) => j.applied).length, updated: Math.max(0, ...jobs.map((j) => Date.parse(j.updated_at) || 0)) };
   },
   'GET /api/jobs': () => db.listJobs(),
+  // New search: which skills the skill check reads in the search text, and what it keeps. Reads nothing stored.
+  'POST /api/match/preview': (b) => {
+    const mode = match.MODES.includes(b.mode) ? b.mode : match.settings().mode;
+    const m = match.matcher(String(b.keywords || '').slice(0, 200), mode);
+    return { skills: m.skills, mode, text: m.describe().replace(/^Skill check: /, ''), readFactor: match.settings().readFactor };
+  },
   'POST /api/applied': (b) => { db.setApplied(b.key, !!b.applied); return { ok: true }; },
   'POST /api/links': (b) => db.addLinks(String(b.links || '').split(/\s+/).filter(Boolean), b.list || null),
   'POST /api/add-job': (b, req) => { onlyThisComputer(req); return addJob(b); },

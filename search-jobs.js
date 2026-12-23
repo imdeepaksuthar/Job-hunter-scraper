@@ -9,7 +9,8 @@
  *   node search-jobs.js "laravel jobs in india in last 24 hours" --glassdoor --list batch7
  *   node search-jobs.js "laravel jobs posted in last week in india" --linkedin --naukri --indeed --hirist --list batch7
  *
- * The other options (--max, --list, --headless, --no-sandbox) go to each site's script.
+ * The other options (--max, --list, --match, --headless, --no-sandbox) go to each site's script.
+ * --match most|any|all|off: which jobs to keep, by the skills in the search text (lib/match.js).
  * --out is only for LinkedIn and --no-external only for the other sites.
  */
 const path = require('path');
@@ -23,7 +24,7 @@ const SITES = {
   Hirist: { flags: ['--hirist'], script: 'hirist/hirist-jobs.js', without: ['--out'] },
   Glassdoor: { flags: ['--glassdoor'], script: 'glassdoor/glassdoor-jobs.js', without: ['--out', '--no-external'] },
 };
-const TAKES_VALUE = ['--max', '--list', '--out'];
+const TAKES_VALUE = ['--max', '--list', '--out', '--match'];
 
 // ['text', '--naukri', '--max', '5'] -> [{ name: 'Naukri', script: 'naukri/naukri-jobs.js', args: ['text', '--max', '5'] }]
 function plan(argv) {

@@ -235,8 +235,8 @@ const jobPages = (requests) => requests.filter((r) => r.startsWith('/job-listing
       assert.ok(/\[6\/6\] matched naukri:221225000111/.test(r.text) || /matched naukri:221225000111/.test(r.text), r.text);
       ok('full run: extraction, cleaning, known jobs skipped without a request, cross-site match');
 
-      // ---- export: the 48 columns, then Glassdoor URL and Glassdoor Job ID ----
-      const HEADERS = ['Job (click to open)', 'Apply link', 'Posted', 'Min Exp (yrs)', 'Frontend Tech', 'Backend Tech', 'Major Tech / Tools', 'Salary Range', 'Location (Remote / City)', 'Max Salary (LPA)', 'Days Ago', 'Applied', 'Notes', 'List', 'Source', 'Apply Type', 'Naukri URL', 'External Apply URL', 'Naukri Job ID', 'Max Exp', 'Openings', 'Applicants', 'Key Skills', 'Role', 'Role Category', 'Department', 'Industry', 'Employment Type', 'Education', 'External Page Title', 'External Location', 'External Experience', 'External Salary', 'External Scrape Status', 'Scraped At', 'Indeed URL', 'Indeed Job Key', 'Job Type', 'Salary Type', 'Salary Source', 'Salary Flag', 'Company Rating', 'Sponsored', 'Hirist URL', 'Hirist Job ID', 'Recruiter Actions', 'Work From Home', 'Crawled', 'Glassdoor URL', 'Glassdoor Job ID'];
+      // ---- export: the 48 columns, Glassdoor URL and Glassdoor Job ID, then the three skill-check columns ----
+      const HEADERS = ['Job (click to open)', 'Apply link', 'Posted', 'Min Exp (yrs)', 'Frontend Tech', 'Backend Tech', 'Major Tech / Tools', 'Salary Range', 'Location (Remote / City)', 'Max Salary (LPA)', 'Days Ago', 'Applied', 'Notes', 'List', 'Source', 'Apply Type', 'Naukri URL', 'External Apply URL', 'Naukri Job ID', 'Max Exp', 'Openings', 'Applicants', 'Key Skills', 'Role', 'Role Category', 'Department', 'Industry', 'Employment Type', 'Education', 'External Page Title', 'External Location', 'External Experience', 'External Salary', 'External Scrape Status', 'Scraped At', 'Indeed URL', 'Indeed Job Key', 'Job Type', 'Salary Type', 'Salary Source', 'Salary Flag', 'Company Rating', 'Sponsored', 'Hirist URL', 'Hirist Job ID', 'Recruiter Actions', 'Work From Home', 'Crawled', 'Glassdoor URL', 'Glassdoor Job ID', 'Skill Match %', 'Matched Skills', 'Missing Skills'];
       assert.deepStrictEqual(sheet.COLUMNS.map((c) => c.header), HEADERS);
       const jobs = db.listJobs();
       const value = (j, h) => { const c = sheet.COLUMNS.find((x) => x.header === h); return c.value ? c.value(j) : j[c.key]; };
@@ -245,7 +245,7 @@ const jobPages = (requests) => requests.filter((r) => r.startsWith('/job-listing
       assert.deepStrictEqual(['Job (click to open)', 'Apply link', 'Source', 'Apply Type', 'Days Ago', 'Glassdoor Job ID'].map((h) => value(ga, h)), ['Laravel Developer – Acme Technologies', 'Easy Apply', 'Glassdoor', 'EASY', 0, '1001']);
       assert.deepStrictEqual([value(gb, 'Apply link'), value(gb, 'Apply Type'), sheet.COLUMNS[1].link(gb)], ['Company Site', 'EXTERNAL', gb.glassdoor_url]);
       const csv = sheet.toCsv(sheet.prepare(jobs));
-      assert.ok(csv.split('\r\n')[0].endsWith('"Work From Home","Crawled","Glassdoor URL","Glassdoor Job ID"'));
+      assert.ok(csv.split('\r\n')[0].endsWith('"Work From Home","Crawled","Glassdoor URL","Glassdoor Job ID","Skill Match %","Matched Skills","Missing Skills"'));
       assert.ok(sheet.toXlsx(sheet.prepare(jobs), 'Jobs').length > 1000);
       ok('Excel and CSV columns');
 

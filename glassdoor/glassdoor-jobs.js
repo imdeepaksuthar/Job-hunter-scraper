@@ -16,12 +16,13 @@ const { Blocked } = require('../lib/shared');
 const G = require('./glassdoor-pages');
 const C = require('./glassdoor-clean');
 const store = require('./glassdoor-store');
+const M = require('../lib/match');
 
 const ROOT = path.join(__dirname, '..');
 const NO_SCREEN = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 function parseArgs(argv, config) {
-  const opts = { query: '', login: false, headless: NO_SCREEN, noSandbox: false, max: config.maxJobPages, loadMore: config.loadMore, list: '', cardsOnly: false };
+  const opts = { query: '', login: false, headless: NO_SCREEN, noSandbox: false, max: config.maxJobPages, loadMore: config.loadMore, list: '', cardsOnly: false, match: M.settings().mode };
   const words = [];
   const count = (name, v, lo, hi) => {
     const n = Number(v);
@@ -37,6 +38,7 @@ function parseArgs(argv, config) {
     else if (a === '--cards-only') opts.cardsOnly = true; // only the search page, no job pages
     else if (a === '--max') opts.max = Math.min(config.maxJobPages, count('--max', argv[++i], 1, 1000));
     else if (a === '--load-more') opts.loadMore = count('--load-more', argv[++i], 0, 10);
+    else if (a === '--match') opts.match = M.checkMode(argv[++i]);
     else if (a === '--list') { opts.list = argv[++i]; if (!opts.list) throw new Error('--list needs a name, for example --list batch7'); }
     else if (a.startsWith('--')) throw new Error(`Unknown option: ${a}`);
     else words.push(a);
@@ -68,7 +70,8 @@ function clock(ms) {
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('en-IN', { weekday: 'short' })}, ${time}`;
 }
 
-async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, allowLocal = false, pauseMs = { jobPages: 24 * 3600000, site: 3600000 } } = {}) {
+// match: the skill check (lib/match.js), on top of mustMatch. Job pages stay capped at --max: no extra pages are read.
+async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, match = M.matcher('', 'off'), allowLocal = false, pauseMs = { jobPages: 24 * 3600000, site: 3600000 } } = {}) {
   const log = ctx.log;
   // After a refusal Glassdoor is left alone for a while, instead of being asked again by every run.
   const sitePause = store.paused('site');
@@ -82,21 +85,21 @@ async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, allowLo
   const cardsOnly = opts.cardsOnly || !!jobPause;
   let stage = 'site'; // which part a refusal came from
   const list = opts.list || opts.query;
-  const saved = { full: 0, listOnly: 0, merged: 0 };
+  const saved = { full: 0, listOnly: 0, merged: 0, leftOut: 0 };
   let pending = []; // cards with a matching title whose page is not read yet: saved from the card when the run ends early
   const keep = (r) => (!r.key.startsWith(`${store.SOURCE}:`) ? saved.merged++ : r.record.status === 'list only' ? saved.listOnly++ : saved.full++);
-  const saveRecord = (record, raw) => {
+  const saveRecord = (record, raw, check) => {
     const { record: clean, errors } = store.validate(record, { allowLocal });
     if (errors.length) { log(`  not saved, the data is not valid: ${errors.join(' ')}`); return null; }
-    const r = store.save(clean, { list, query: opts.query, raw });
+    const r = store.save(clean, { list, query: opts.query, raw, match: check ? match.columns(check) : null });
     keep({ ...r, record: clean });
     return r;
   };
   const saveCards = () => {
-    for (const c of pending) saveRecord(C.toRecord({ card: c.card, url: c.url }), { card: c.card });
+    for (const c of pending) saveRecord(C.toRecord({ card: c.card, url: c.url }), { card: c.card }, match.check(c.card.title));
     pending = [];
   };
-  const summary = () => [saved.full && `${saved.full} saved with full details`, saved.listOnly && `${saved.listOnly} saved from the search page only`, saved.merged && `${saved.merged} matched jobs already in the table from other sites`].filter(Boolean).join(', ');
+  const summary = () => [saved.full && `${saved.full} saved with full details`, saved.listOnly && `${saved.listOnly} saved from the search page only`, saved.merged && `${saved.merged} matched jobs already in the table from other sites`, saved.leftOut && `${saved.leftOut} left out by the skill check`].filter(Boolean).join(', ');
 
   try {
     progress({ query: opts.query, status: 'running', message: 'reading robots.txt', done: 0, total: 0, current: null });
@@ -112,7 +115,7 @@ async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, allowLo
     }
 
     const seen = new Set();
-    const why = { old: 0, place: 0, partner: 0, known: 0 };
+    const why = { old: 0, place: 0, partner: 0, known: 0, unmatched: 0 };
     const cards = [];
     for (const card of found.cards) {
       const id = C.cardId(card);
@@ -123,9 +126,10 @@ async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, allowLo
       if (!C.inWindow(C.parseAge(card.age), q.seconds, { siteFiltered: found.siteFiltered })) { why.old++; continue; }
       if (!inPlace(card.location, q.location)) { why.place++; continue; }
       if (store.isKnown(id)) { why.known++; continue; } // not opened: saved before
-      cards.push({ id, url, card, titleMatches: mustMatch.test(card.title) });
+      if (match.active && db.wasUnmatched(`${store.SOURCE}:${id}`, match.rule)) { why.unmatched++; continue; } // left out by this skill check before
+      cards.push({ id, url, card, titleMatches: mustMatch.test(card.title) && match.check(card.title).keep });
     }
-    const left = [why.known && `${why.known} already saved`, why.old && `${why.old} older than the search asks`, why.place && `${why.place} in another place`, why.partner && `${why.partner} with a /partner/ link (robots.txt)`].filter(Boolean);
+    const left = [why.known && `${why.known} already saved`, why.old && `${why.old} older than the search asks`, why.place && `${why.place} in another place`, why.partner && `${why.partner} with a /partner/ link (robots.txt)`, why.unmatched && `${why.unmatched} left out by the skill check before`].filter(Boolean);
     log(`  ${cards.length} new jobs to read${left.length ? `; left out: ${left.join(', ')}` : ''}`);
     if (!cards.length) {
       const message = why.known ? `All ${why.known} jobs found are already in the table.` : 'No new jobs for this search.';
@@ -162,7 +166,14 @@ async function runSearch(ctx, q, opts, { progress = () => {}, mustMatch, allowLo
         log(`${at} left out, does not match ${mustMatch}: ${record.title} – ${record.company}`);
         continue;
       }
-      const r = saveRecord(record, { card: c.card, job });
+      const check = match.check(record.title, record.keySkills, record.description);
+      if (!check.keep) {
+        saved.leftOut++;
+        db.markUnmatched(`${store.SOURCE}:${c.id}`, match.rule, record.title, match.why(check));
+        log(`${at} left out, ${match.why(check)}: ${record.title} – ${record.company}`);
+        continue;
+      }
+      const r = saveRecord(record, { card: c.card, job }, check);
       if (!r) continue;
       log(`  ${record.title} – ${record.company} | ${record.posted || 'age not shown'} | exp ${record.minExp ?? '?'} | ${record.salary} | ${record.location || 'place not shown'}`);
       log(`${at} ${r.key.startsWith(`${store.SOURCE}:`) ? r.action : `matched ${r.key} (another site's row; only its blank fields filled)`} ${c.url}`);
@@ -243,11 +254,12 @@ async function main(argv) {
   if (!q.keywords) throw new Error('Say which job to search for, for example "laravel jobs in india"');
   console.log(require('../lib/speed').describe('glassdoor'));
   console.log(`Keywords: ${q.keywords} | Location: ${q.location || 'India'} | Posted: ${q.seconds ? `last ${Math.round(q.seconds / 3600)} hours` : 'not given'} | Job pages: at most ${opts.max} | Load more: ${opts.loadMore}`);
+  console.log(M.matcher(q.keywords, opts.match).describe());
   const name = `glassdoor-${process.pid}`;
   const progress = (fields) => { try { db.heartbeat(name, { kind: 'glassdoor search', ...fields }); } catch { /* progress is only for display */ } };
 
   if (store.paused('site')) { // left alone after a refusal: Chrome is not even started
-    process.exitCode = await runSearch({ log: console.log }, q, opts, { progress, mustMatch: config.mustMatch });
+    process.exitCode = await runSearch({ log: console.log }, q, opts, { progress, mustMatch: config.mustMatch, match: M.matcher(q.keywords, opts.match) });
     return;
   }
   progress({ query: opts.query, status: 'running', message: 'starting Chrome', done: 0, total: 0, current: null }); // on the Searches page from the start
@@ -264,7 +276,7 @@ async function main(argv) {
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     const ctx = G.context(page, { origin, turn: () => waitTurn('glassdoor.co.in', config.delayMs), retryWaitsMs: config.retryWaitsMs });
     const pauseMs = { jobPages: config.jobPagePauseHours * 3600000, site: config.sitePauseMinutes * 60000 };
-    process.exitCode = await runSearch(ctx, q, opts, { progress, mustMatch: config.mustMatch, allowLocal: origin !== G.ORIGIN, pauseMs });
+    process.exitCode = await runSearch(ctx, q, opts, { progress, mustMatch: config.mustMatch, match: M.matcher(q.keywords, opts.match), allowLocal: origin !== G.ORIGIN, pauseMs });
   } finally {
     await closeBrowser(browser);
   }

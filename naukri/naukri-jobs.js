@@ -6,7 +6,8 @@
  *   node naukri/naukri-jobs.js "laravel developer jobs posted in last week in india" --list batch7
  *
  * Options
- *   --max 50        read at most this many new jobs (default: maxJobs in config.js)
+ *   --max 50        save at most this many new matching jobs (default: maxJobs in config.js)
+ *   --match most    which jobs to keep: most | any | all | off (see lib/match.js)
  *   --list name     name of the list these jobs belong to in the sheet (default: the search text)
  *   --no-external   do not open company pages
  *   --headless      run without a visible window (Naukri refused this when tested)
@@ -23,13 +24,14 @@ const db = require('../lib/db');
 const { closeBrowser } = require('../lib/close-browser');
 const N = require('./naukri-pages');
 const { parseQuery } = require('../linkedin/linkedin-jobs');
+const M = require('../lib/match');
 
 const WORKER = `naukri-${process.pid}`; // this terminal's name on the web page
 const progress = (fields) => { try { db.heartbeat(WORKER, { kind: 'naukri search', ...fields }); } catch { /* progress is only for display */ } };
 const NO_SCREEN = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 function parseArgs(argv) {
-  const opts = { query: '', headless: NO_SCREEN, noSandbox: false, max: config.maxJobs, list: '', followExternal: config.followExternal };
+  const opts = { query: '', headless: NO_SCREEN, noSandbox: false, max: config.maxJobs, list: '', followExternal: config.followExternal, match: M.settings().mode };
   const words = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -42,7 +44,8 @@ function parseArgs(argv) {
     } else if (a === '--list') {
       opts.list = argv[++i];
       if (!opts.list) throw new Error('--list needs a name, for example --list batch7');
-    } else if (a.startsWith('--')) throw new Error(`Unknown option: ${a}`);
+    } else if (a === '--match') opts.match = M.checkMode(argv[++i]);
+    else if (a.startsWith('--')) throw new Error(`Unknown option: ${a}`);
     else words.push(a);
   }
   opts.query = words.join(' ').trim();
@@ -50,7 +53,7 @@ function parseArgs(argv) {
 }
 
 // Goes through the result pages until enough new jobs are found.
-async function collectCards(browser, firstUrl, max) {
+async function collectCards(browser, firstUrl, max, known) {
   const page = await browser.newPage();
   try {
     const seen = new Set();
@@ -63,7 +66,7 @@ async function collectCards(browser, firstUrl, max) {
         const id = N.getJobId(c.url);
         if (!id || seen.has(id)) continue;
         seen.add(id);
-        if (!db.hasReadableJob(`naukri:${id}`)) cards.push({ ...c, id });
+        if (!known(`naukri:${id}`)) cards.push({ ...c, id });
       }
       console.log(`  page ${n}: ${seen.size} jobs found, ${cards.length} new`);
       if (seen.size === before || cards.length >= max) break;
@@ -95,13 +98,21 @@ async function main() {
   const age = N.jobAge(q.seconds);
   console.log(require('../lib/speed').describe('naukri'));
   console.log(`Keywords: ${q.keywords} | Location: ${q.location || '(any)'} | Posted: ${age ? `last ${age} day${age > 1 ? 's' : ''}` : 'any time'}`);
+  const m = M.matcher(q.keywords, opts.match);
+  console.log(m.describe());
+  const known = (key) => db.hasReadableJob(key) || (m.active && db.wasUnmatched(key, m.rule));
 
   const browser = await puppeteer.launch({ headless: opts.headless, defaultViewport: { width: 1280, height: 900 }, args: opts.noSandbox ? ['--no-sandbox'] : [] });
   let read = 0;
+  let leftOut = 0; // read, but named too few of the skills
+  const summary = () => [`${read} jobs saved`, leftOut && `${leftOut} left out by the skill check`].filter(Boolean).join(', ');
   try {
     console.log('Loading the job list...');
     progress({ query: opts.query, status: 'running', message: 'loading the job list', done: 0, total: 0, current: null });
-    const { total, cards } = await collectCards(browser, N.searchUrl(q), opts.max);
+    const found = await collectCards(browser, N.searchUrl(q), M.readCap(opts.max, m), known);
+    const { total } = found;
+    // Titles that name a skill first (a stable sort keeps Naukri's order otherwise).
+    const cards = m.active ? [...found.cards].sort((a, b) => m.inTitle(b.title || '') - m.inTitle(a.title || '')) : found.cards;
     if (!cards.length) {
       const message = total ? `All ${total} jobs found are already in the table.` : 'No jobs found for this search.';
       progress({ status: 'finished', message });
@@ -109,6 +120,7 @@ async function main() {
     }
 
     for (const [i, card] of cards.entries()) {
+      if (read >= opts.max) { console.log(`Found ${read} matching jobs (--max ${opts.max}); the rest are left for the next run.`); break; }
       progress({ status: 'running', message: 'reading job details', done: i, total: cards.length, current: card.url });
       const key = `naukri:${card.id}`;
       const at = `[${i + 1}/${cards.length}]`;
@@ -121,14 +133,21 @@ async function main() {
         console.log(`${at} could not read ${card.url} (${e.message}); the next run tries it again`);
         continue;
       }
-      db.saveJob(job.row, { key, source: 'naukri', query: opts.query, list: opts.list || opts.query, applyType: job.applyType, applyUrl: job.applyUrl, details: job.details, raw: job.raw });
+      const r = m.check(job.row.title, job.text || '');
+      if (!r.keep && job.details.status !== 'unavailable') {
+        leftOut++;
+        db.markUnmatched(key, m.rule, job.row.title, m.why(r));
+        console.log(`${at} left out, ${m.why(r)}: ${job.row.title} – ${job.row.company}`);
+        continue;
+      }
+      db.saveJob(job.row, { key, source: 'naukri', query: opts.query, list: opts.list || opts.query, applyType: job.applyType, applyUrl: job.applyUrl, details: { ...job.details, ...m.columns(r) }, raw: job.raw });
       read++;
       report(job, at, card.url);
     }
-    progress({ status: 'finished', message: `done: ${read} jobs`, done: cards.length, total: cards.length, current: null });
+    progress({ status: 'finished', message: `done: ${summary()}`, done: cards.length, total: cards.length, current: null });
   } catch (e) {
     if (e.stopped) {
-      progress({ status: 'stopped', message: 'stopped from the web page', current: null });
+      progress({ status: 'stopped', message: `stopped from the web page. ${summary()}.`, current: null });
       return console.log(`\n${e.message} Saved jobs are kept.`);
     }
     progress({ status: e instanceof N.Blocked ? 'blocked' : 'error', message: e.message });

@@ -12,7 +12,8 @@
  * Run it in several terminals at once (same folder): all links go into one file and one database.
  *
  * Options
- *   --max 50      stop after this many jobs (good for a first try)
+ *   --max 50      stop after this many matching jobs (good for a first try)
+ *   --match most  which jobs to keep: most | any | all | off (see lib/match.js)
  *   --out x.txt   output file (default: linkedin-links.txt in the main folder)
  *   --list name   name of the list these jobs belong to in the sheet (default: the search text)
  *   --headless    run without a visible window (automatic on a Linux server without a screen)
@@ -32,6 +33,7 @@ const { closeBrowser } = require('../lib/close-browser');
 const { delayMs } = require('../config').linkedin;
 const { readJobPage } = require('../lib/extractors');
 const { toRow } = require('../lib/rows');
+const M = require('../lib/match');
 
 const WORKER = `search-${process.pid}`; // this terminal's name on the web page
 const progress = (fields) => { try { db.heartbeat(WORKER, { kind: 'linkedin search', ...fields }); } catch (e) { /* progress is only for display */ } };
@@ -47,7 +49,7 @@ const NO_SCREEN = process.platform === 'linux' && !process.env.DISPLAY && !proce
 // ---------- input ----------
 
 function parseArgs(argv) {
-  const opts = { query: '', headless: NO_SCREEN, noSandbox: false, max: Infinity, out: path.join(__dirname, '..', 'linkedin-links.txt'), list: '' };
+  const opts = { query: '', headless: NO_SCREEN, noSandbox: false, max: Infinity, out: path.join(__dirname, '..', 'linkedin-links.txt'), list: '', match: M.settings().mode };
   const words = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -62,7 +64,8 @@ function parseArgs(argv) {
     } else if (a === '--list') {
       opts.list = argv[++i];
       if (!opts.list) throw new Error('--list needs a name, for example --list batch6-1');
-    } else if (a.startsWith('--')) throw new Error(`Unknown option: ${a}`);
+    } else if (a === '--match') opts.match = M.checkMode(argv[++i]);
+    else if (a.startsWith('--')) throw new Error(`Unknown option: ${a}`);
     else words.push(a);
   }
   opts.query = words.join(' ').trim();
@@ -185,19 +188,22 @@ async function readApplyTypeAndDetails(page, id) {
     return 'unknown';
   });
   let row = null;
+  let text = ''; // skills and description, for the skill check
   try {
-    row = toRow(jobUrl(id), await page.evaluate(readJobPage));
+    const raw = await page.evaluate(readJobPage);
+    text = [raw.skills, raw.description].filter(Boolean).join('\n');
+    row = toRow(jobUrl(id), raw);
   } catch (e) {
     console.log(`  job ${id}: could not read details (${e.message})`);
   }
-  return { type, row };
+  return { type, row, text };
 }
 
 // Saves the details to jobs.db (shared by all terminals and shown on the web page).
-function saveDetails(opts, id, row, type, link) {
+function saveDetails(opts, id, row, type, link, details) {
   if (!row) return;
   try {
-    db.saveJob(row, { key: `linkedin:${id}`, source: 'linkedin', query: opts.query, list: opts.list || opts.query, applyType: type, applyUrl: link });
+    db.saveJob(row, { key: `linkedin:${id}`, source: 'linkedin', query: opts.query, list: opts.list || opts.query, applyType: type, applyUrl: link, addDetails: details });
   } catch (e) {
     console.log(`  job ${id}: could not save details (${e.message})`);
   }
@@ -332,19 +338,28 @@ async function main() {
   const q = parseQuery(opts.query);
   console.log(require('../lib/speed').describe('linkedin'));
   console.log(`Keywords: ${q.keywords || '(any)'} | Location: ${q.location || '(any)'} | Posted: ${q.seconds ? `last ${q.seconds / 3600} hours` : 'any time'}`);
+  const m = M.matcher(q.keywords, opts.match);
+  console.log(m.describe());
 
   const browser = await launch(opts);
   let found = 0;
+  let kept = 0; // new matching jobs saved
+  let leftOut = 0; // read, but named too few of the skills
+  const summary = () => [`${kept} jobs saved`, leftOut && `${leftOut} left out by the skill check`].filter(Boolean).join(', ');
   try {
     const page = await browser.newPage();
     console.log('Loading the job list...');
     progress({ query: opts.query, status: 'running', message: 'loading the job list', done: 0, total: 0, current: null });
-    const ids = await collectJobIds(page, searchUrl(q), opts.max);
-    if (!ids.length) return console.log('No jobs found for this search.');
+    const all = await collectJobIds(page, searchUrl(q), M.readCap(opts.max, m));
+    if (!all.length) return console.log('No jobs found for this search.');
+    // Left out by the skill check in an earlier run of this search: not opened again.
+    const ids = all.filter((id) => !(m.active && !db.hasJob(`linkedin:${id}`) && db.wasUnmatched(`linkedin:${id}`, m.rule)));
+    if (ids.length < all.length) console.log(`  ${all.length - ids.length} left out by the skill check before; not opened again`);
     found = ids.length;
-    let store = await save(opts.out, ids.map((id) => ({ id })));
+    let store = await save(opts.out, []); // the links file gets each job once it is read and kept
 
     for (const [i, id] of ids.entries()) {
+      if (kept >= opts.max) { console.log(`Found ${kept} matching jobs (--max ${opts.max}); the rest are left for the next run.`); break; }
       progress({ status: 'running', message: 'reading job details', done: i, total: ids.length, current: jobUrl(id) });
       const known = store[id];
       const hasDetails = db.hasJob(`linkedin:${id}`);
@@ -355,25 +370,35 @@ async function main() {
       const job = { id, type: known && known.type, link: known && known.link };
       if (job.type !== 'external' || !hasDetails) {
         let row = null;
+        let text = '';
         try {
           const read = await readApplyTypeAndDetails(page, id);
           job.type = read.type !== 'unknown' ? read.type : job.type || 'unknown';
           row = read.row;
+          text = read.text;
         } catch (e) {
           if (e instanceof Blocked || e.stopped) throw e;
           job.type = job.type || 'unknown';
           console.log(`  job ${id}: ${e.message}`);
         }
-        saveDetails(opts, id, row, job.type, job.link); // details first, then the text file
+        const r = row ? m.check(row.title, text) : { keep: true, score: null }; // unread jobs are kept, as before
+        if (!r.keep) {
+          leftOut++;
+          db.markUnmatched(`linkedin:${id}`, m.rule, row.title, m.why(r));
+          console.log(`[${i + 1}/${ids.length}] left out, ${m.why(r)}: ${row.title} – ${row.company}`);
+          continue;
+        }
+        if (row) kept++;
+        saveDetails(opts, id, row, job.type, job.link, m.columns(r)); // details first, then the text file
         store = await save(opts.out, [job]); // saved after every job
         if (row) console.log(`  ${row.title} – ${row.company} | ${row.posted} | exp ${row.minExp} | ${row.location}`);
       }
       console.log(`[${i + 1}/${ids.length}] ${job.type} ${jobUrl(id)}`);
     }
-    progress({ status: 'finished', message: `done: ${found} jobs`, done: found, total: found, current: null });
+    progress({ status: 'finished', message: `done: ${summary()}`, done: found, total: found, current: null });
   } catch (e) {
     if (e.stopped) {
-      progress({ status: 'stopped', message: 'stopped from the web page', current: null });
+      progress({ status: 'stopped', message: `stopped from the web page. ${summary()}.`, current: null });
       return console.log(`\n${e.message} Saved jobs are kept.`);
     }
     progress({ status: e instanceof Blocked ? 'blocked' : 'error', message: e.message });
@@ -381,7 +406,7 @@ async function main() {
     console.log(`\nStopped: ${e.message} Run the same command later to continue.`);
     process.exitCode = 2;
   } finally {
-    if (found) console.log(`Finished with this search (${found} jobs). Links are in ${path.resolve(opts.out)}; details are in ${db.DB_FILE} (see them with: npm run web)`);
+    if (found) console.log(`Finished with this search (${summary()}). Links are in ${path.resolve(opts.out)}; details are in ${db.DB_FILE} (see them with: npm run web)`);
     await closeBrowser(browser);
   }
 }

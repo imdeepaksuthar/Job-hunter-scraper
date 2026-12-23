@@ -171,8 +171,9 @@ function toNaukriRow({ url, api, apiStatus, dom = {}, card = {}, external, now =
   const labels = [...((d.keySkills || {}).preferred || []), ...((d.keySkills || {}).other || [])].map((k) => k.label).concat(dom.keySkills || []).filter(Boolean);
   const keySkills = labels.filter((s, i) => labels.findIndex((x) => x.toLowerCase() === s.toLowerCase()) === i);
   const description = htmlToText(d.description) || dom.description || '';
-  let tech = classifyTech([title, keySkills.join(', '), description, sameJob.description].filter(Boolean).join('\n'));
-  if (!Object.values(tech).flat().length && sameJob.text) tech = classifyTech(sameJob.text);
+  let text = [keySkills.join(', '), description, sameJob.description].filter(Boolean).join('\n'); // for the skill check
+  let tech = classifyTech([title, text].join('\n'));
+  if (!Object.values(tech).flat().length && sameJob.text) { tech = classifyTech(sameJob.text); text = [text, sameJob.text].join('\n'); }
   const cell = (list) => list.join(', ') || '—';
 
   let { salary, maxLpa } = salaryOf(d.salaryDetail, dom.salary);
@@ -217,6 +218,7 @@ function toNaukriRow({ url, api, apiStatus, dom = {}, card = {}, external, now =
       scraped_at: new Date(now).toISOString(),
     },
     raw: { api: api || null, description, external: external || null },
+    text,
     mode: d.mode || null, wfhType: d.wfhType ?? null, apiStatus,
   };
 }

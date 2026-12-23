@@ -99,10 +99,11 @@ function sameCity(a, b) {
 }
 
 // Saves one checked record. -> { action: 'inserted' | 'updated' | 'merged' | 'unchanged', key }
-function save(record, { list = null, query = null, raw = null } = {}) {
+// match: the skill check's columns (match_score, matched_skills, missing_skills), when the search made one.
+function save(record, { list = null, query = null, raw = null, match = null } = {}) {
   const r = record;
   const key = `${SOURCE}:${r.glassdoorJobId}`;
-  const cols = columns(r);
+  const cols = { ...columns(r), ...(match || {}) };
   return db.tx((d) => {
     const mine = d.prepare('SELECT * FROM jobs WHERE glassdoor_job_id = ? OR key = ? ORDER BY glassdoor_job_id IS NULL LIMIT 1').get(r.glassdoorJobId, key);
     const fillBlanks = (row) => {

@@ -11,6 +11,7 @@ const { searchAddress, addJob } = require('./lib/by-hand');
 const profile = require('./lib/profile');
 const glassdoorStore = require('./glassdoor/glassdoor-store');
 const glassdoorSignin = require('./glassdoor/glassdoor-signin');
+const match = require('./lib/match');
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -68,6 +69,12 @@ const routes = {
     return { server: serverInfo(), workers: db.listWorkers(), queue: db.queueStats(), lists, count: jobs.length, applied: jobs.filter((j) => j.applied).length, updated: Math.max(0, ...jobs.map((j) => Date.parse(j.updated_at) || 0)) };
   },
   'GET /api/jobs': () => db.listJobs(),
+  // New search: which skills the skill check reads in the search text, and what it keeps. Reads nothing stored.
+  'POST /api/match/preview': (b) => {
+    const mode = match.MODES.includes(b.mode) ? b.mode : match.settings().mode;
+    const m = match.matcher(String(b.keywords || '').slice(0, 200), mode);
+    return { skills: m.skills, mode, text: m.describe().replace(/^Skill check: /, ''), readFactor: match.settings().readFactor };
+  },
   'POST /api/applied': (b) => { db.setApplied(b.key, !!b.applied); return { ok: true }; },
   'POST /api/links': (b) => db.addLinks(String(b.links || '').split(/\s+/).filter(Boolean), b.list || null),
   'POST /api/add-job': (b, req) => { onlyThisComputer(req); return addJob(b); },
@@ -80,8 +87,7 @@ const routes = {
     return { ok: true };
   },
   'POST /api/clear-all': (b, req) => {
-    // Other websites cannot send JSON here without permission, so they cannot trigger this.
-    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw Object.assign(new Error('JSON only'), { status: 415 });
+    onlyThisComputer(req); // also checked for every request (onlyFromThisPage)
     return { ok: true, ...db.clearAll() };
   },
   'POST /api/clear-workers': () => { db.clearFinishedWorkers(); return { ok: true }; },
@@ -93,13 +99,30 @@ const routes = {
   'POST /api/glassdoor/resume-job-pages': (b, req) => { onlyThisComputer(req); return glassdoorSignin.resumeJobPages(); },
   // Settings: only on this computer through http://localhost
   'GET /api/profile': (b, req) => { profile.onlyHere(req); return profile.getProfile(); },
+  // Settings → Tech stack suggestions: the names the skill check knows (lib/tech.js and extraTech in config.js)
+  'GET /api/tech-names': (b, req) => { profile.onlyHere(req); return require('./lib/tech').techNames(); },
   'POST /api/profile': (b, req) => { profile.onlyHere(req); jsonOnly(req); return profile.saveProfile(b); },
   'POST /api/resume/delete': (b, req) => { profile.onlyHere(req); jsonOnly(req); return profile.deleteResume(); },
 };
 
+// Only this computer, from this page, for every request:
+// - the address must be localhost: a website that points its own name at this computer (DNS rebinding) is refused,
+//   so it can neither read the jobs nor change them;
+// - every change must be sent as JSON, which another website cannot send here without this server's permission.
+//   (The resume upload has its own check: a custom header, which other websites cannot send either.)
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+function onlyFromThisPage(req, url) {
+  if (!LOCAL.test(req.headers.host || '')) throw Object.assign(new Error(`Open the job table at http://localhost:${PORT}.`), { status: 403 });
+  if (req.method === 'POST' && url.pathname !== '/api/resume' && !/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+    throw Object.assign(new Error('JSON only'), { status: 415 });
+  }
+  if (!['GET', 'POST', 'HEAD'].includes(req.method)) throw Object.assign(new Error('Not allowed'), { status: 405 });
+}
+
 const handler = async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    onlyFromThisPage(req, url);
     if (url.pathname === '/api/export.xlsx') {
       const name = (url.searchParams.get('list') || 'jobs').replace(/[^\w.-]+/g, '_');
       return send(res, 200, sheet.toXlsx(exportRows(url.searchParams), url.searchParams.get('list') || 'Jobs'),

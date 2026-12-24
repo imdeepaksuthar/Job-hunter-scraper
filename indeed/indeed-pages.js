@@ -152,7 +152,7 @@ async function read(browser, { card }, { followExternal = true }) {
 // "experience" wins over the first number of years in the text.
 function parseExperience(text) {
   const s = String(text || '');
-  const all = [...s.matchAll(/(\d{1,2})\s*(?:\+|-|–|to)?\s*(\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b/gi)].map((m) => {
+  const all = [...s.matchAll(/(?<![\d.])(\d{1,2}(?:\.\d+)?)\s*(?:\+|-|–|to)?\s*(\d{1,2}(?:\.\d+)?)?\s*\+?\s*(?:years?|yrs?)\b/gi)].map((m) => {
     const after = s.slice(m.index + m[0].length, m.index + m[0].length + 60);
     return {
       m,
@@ -225,6 +225,7 @@ function toIndeedRow({ card = {}, detail = null, gone = false, apply = null, ext
       scraped_at: new Date(now).toISOString(),
     },
     raw: { card, detail, external },
+    text: [description, sameJob.description].filter(Boolean).join('\n'), // for the skill check
   };
 }
 

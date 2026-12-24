@@ -47,14 +47,14 @@ function runSearch(args, { db, origin, profile }) {
     });
     let out = '';
     child.stdout.on('data', (d) => (out += d)); child.stderr.on('data', (d) => (out += d));
-    const timer = setTimeout(() => child.kill(), 90000);
+    const timer = setTimeout(() => child.kill(), 180000); // a slow machine with three Chromes at once needs more than 90 s
     child.on('close', (code) => { clearTimeout(timer); resolve({ code, out }); });
   });
 }
 const read = (file) => {
   const d = new DatabaseSync(file, { readOnly: true });
   try {
-    return { jobs: d.prepare('SELECT key, status, list, source, title, salary FROM jobs ORDER BY key').all(), workers: d.prepare("SELECT kind, status, message, query FROM workers WHERE kind = 'glassdoor search'").all() };
+    return { jobs: d.prepare('SELECT key, status, list, source, title, salary, match_score, matched_skills FROM jobs ORDER BY key').all(), workers: d.prepare("SELECT kind, status, message, query FROM workers WHERE kind = 'glassdoor search'").all() };
   } finally { d.close(); }
 };
 const get = (port, p) => new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port, path: p }, (res) => { let o = ''; res.on('data', (x) => (o += x)); res.on('end', () => resolve(JSON.parse(o))); }).on('error', reject));
@@ -106,10 +106,12 @@ const get = (port, p) => new Promise((resolve, reject) => http.get({ host: '127.
 
   assert.strictEqual(g.code, 0, g.out);
   const gd = read(good.db);
-  assert.deepStrictEqual(gd.jobs.map((j) => [j.key, j.status]), [['glassdoor:1001', 'active'], ['glassdoor:1002', 'list only'], ['glassdoor:1006', 'list only'], ['glassdoor:1007', 'list only']]);
+  // The search names Laravel, so the skill check leaves out the PHP-only cards (1002 PHP Developer, 1007 PHP Programmer).
+  assert.deepStrictEqual(gd.jobs.map((j) => [j.key, j.status, j.match_score, j.matched_skills]), [['glassdoor:1001', 'active', 100, 'Laravel'], ['glassdoor:1006', 'list only', 100, 'Laravel']]);
   assert.ok(gd.jobs.every((j) => j.list === 'e2e' && j.source === 'glassdoor'));
   assert.deepStrictEqual(gd.workers.map((w) => [w.status, w.query]), [['finished', QUERY]]);
-  assert.match(gd.workers[0].message, /1 saved with full details, 3 saved from the search page only/);
+  assert.match(gd.workers[0].message, /1 saved with full details, 1 saved from the search page only/);
+  assert.match(g.out, /Skill check: keeping jobs that name Laravel\./);
   assert.deepStrictEqual(good.site.requests.filter((x) => x.startsWith('/job-listing/')).length, 1, '--max 1: one job page');
   assert.match(g.out, /Glassdoor speed: waits 6–12 s between pages/);
   ok('a Glassdoor search started like the web page does: jobs saved, Searches page shows "finished"');
@@ -118,7 +120,7 @@ const get = (port, p) => new Promise((resolve, reject) => http.get({ host: '127.
   const rd = read(refused.db);
   assert.deepStrictEqual(rd.workers.map((w) => w.status), ['blocked']);
   assert.match(rd.workers[0].message, /HTTP 403.*Glassdoor searches read only the search page/);
-  assert.deepStrictEqual(rd.jobs.map((j) => j.status), ['list only', 'list only', 'list only', 'list only'], 'the cards are kept');
+  assert.deepStrictEqual(rd.jobs.map((j) => [j.key, j.status]), [['glassdoor:1001', 'list only'], ['glassdoor:1006', 'list only']], 'the Laravel cards are kept');
   ok('a refused run ends with exit code 2 and shows "blocked" with the reason');
 
   assert.notStrictEqual(l.code, 0, l.out);

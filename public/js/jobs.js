@@ -17,10 +17,12 @@ export const TABS = [
   ['ahmedabad', 'Ahmedabad', (j) => locMatch(j, 'ahmedabad')],
 ];
 
+// The same as groupKey() in lib/parse.js: no company (or an old "|title" key) means the row stands alone.
+const groupKey = (j) => (j.same_key && !j.same_key.startsWith('|') && !j.same_key.endsWith('|') ? j.same_key : `row:${j.key}`);
 function dedupe(rows) { // same company + title from two sites: keep the newest
   const best = new Map();
-  rows.forEach((j) => { const b = best.get(j.same_key); if (!b || (j.days_ago ?? 9999) < (b.days_ago ?? 9999)) best.set(j.same_key, j); });
-  return rows.filter((j) => best.get(j.same_key) === j);
+  rows.forEach((j) => { const k = groupKey(j); const b = best.get(k); if (!b || (j.days_ago ?? 9999) < (b.days_ago ?? 9999)) best.set(k, j); });
+  return rows.filter((j) => best.get(groupKey(j)) === j);
 }
 
 // p: the address options. Without the tab, for the tab counts.
@@ -52,6 +54,7 @@ const MORE = [
   ['indeed_url', 'Indeed URL'], ['indeed_job_key', 'Indeed Job Key'], ['job_type', 'Job Type'], ['salary_type', 'Salary Type'], ['salary_source', 'Salary Source'], ['salary_flag', 'Salary Flag'],
   ['company_rating', 'Company Rating'], ['sponsored', 'Sponsored'], ['hirist_url', 'Hirist URL'], ['hirist_job_id', 'Hirist Job ID'], ['recruiter_actions', 'Recruiter Actions'],
   ['work_from_home', 'Work From Home'], ['crawled', 'Crawled'], ['glassdoor_url', 'Glassdoor URL'], ['glassdoor_job_id', 'Glassdoor Job ID'],
+  ['matched_skills', 'Matched Skills'], ['missing_skills', 'Missing Skills'],
 ];
 const rawCell = (j, k) => {
   const v = j[k];
@@ -64,6 +67,7 @@ const rawCell = (j, k) => {
 // Extra columns you can turn on with "Columns". The first eight are shown by default.
 export const COLUMNS = [
   { id: 'match', label: 'Match details', sort: (j) => num(j.min_exp), cell: (j) => html`<${Match} j=${j} />` },
+  { id: 'skill_match', label: 'Skill match', sort: (j) => j.match_score, cell: (j) => html`<${SkillMatch} j=${j} />` },
   { id: 'location', label: 'Location', sort: (j) => j.location, cell: (j) => html`<span className="clip clip-loc" title=${j.location}>${shortLocation(j.location) || '—'}</span>` },
   { id: 'salary', label: 'Salary', sort: (j) => j.max_lpa, cell: (j) => html`<${Salary} j=${j} />` },
   { id: 'posted', label: 'Posted', sort: (j) => j.days_ago, cell: (j) => html`<span className="num">${postedText(j)}</span>` },
@@ -80,11 +84,13 @@ export const COLUMNS = [
   ...MORE.map(([id, label, key]) => ({ id, label, sort: (j) => j[key || id], cell: (j) => rawCell(j, key || id), extra: true, more: true })),
 ];
 // The site is shown under the company name, so "Source" is an extra column.
-const DEFAULT_COLS = ['match', 'location', 'salary', 'posted', 'applied', 'apply'];
+const DEFAULT_COLS = ['match', 'skill_match', 'location', 'salary', 'posted', 'applied', 'apply'];
 // Column choices saved before Source moved under the company name: drop Source once, so the site is not shown twice.
 function savedColumns() {
   let c = LS.get('columns', DEFAULT_COLS);
   if (LS.get('columns-v', 1) < 2) { c = c.filter((x) => x !== 'source'); LS.set('columns', c); LS.set('columns-v', 2); }
+  // Skill match is new: shown once, after Match details; Columns can hide it again.
+  if (LS.get('columns-v', 1) < 3) { if (!c.includes('skill_match')) c = c.includes('match') ? c.flatMap((x) => (x === 'match' ? [x, 'skill_match'] : [x])) : ['skill_match', ...c]; LS.set('columns', c); LS.set('columns-v', 3); }
   return c.filter((x) => COLUMNS.some((y) => y.id === x));
 }
 const shortLocation = (loc) => String(loc || '').replace(/,\s*India\s*$/i, '').trim();
@@ -100,6 +106,12 @@ function Match({ j }) {
   return html`<span className="match"><span className=${`num exp ${exp ? '' : 'muted'}`} title=${exp ? 'Minimum experience' : 'Experience not stated'}>${exp || '—'}</span>
     ${tech.slice(0, 2).map((t, i) => html`<span key=${t} className=${`chip ${i ? 'chip-2' : ''} ${isMine(mine, t) ? 'mine' : ''}`} title=${isMine(mine, t) ? `${t} (in your skills)` : t}>${t}</span>`)}
     ${tech.length > 1 ? html`<span className="muted num more-count more-1" title=${tech.slice(1).join(', ')}>+${tech.length - 1}</span>` : null}${tech.length > 2 ? html`<span className="muted num more-count more-2" title=${tech.slice(2).join(', ')}>+${tech.length - 2}</span>` : null}</span>`;
+}
+// How many of the searched skills the job names (set by the skill check of the search that saved it).
+function SkillMatch({ j }) {
+  if (j.match_score == null) return html`<span className="muted" title="Not checked: saved before the skill check, or the search named no known skill">—</span>`;
+  const tip = [j.matched_skills && `Names: ${j.matched_skills}`, j.missing_skills && `Missing: ${j.missing_skills}`].filter(Boolean).join('. ');
+  return html`<${Badge} tone=${j.match_score >= 100 ? 'ok' : j.match_score >= 50 ? 'info' : 'warn'}><span className="num" title=${tip}>${j.match_score}%</span></${Badge}>`;
 }
 function Salary({ j }) {
   const s = salaryDisplay(j);
@@ -155,7 +167,7 @@ function Drawer({ j, onClose, onToggle, onApply, onDelete }) {
   const groups = [['Frontend', techList(j.frontend)], ['Backend', techList(j.backend)], ['Tools', techList(j.tools)]];
   const links = [['Job page', j.url], ['Naukri page', j.naukri_url], ['Indeed page', j.indeed_url], ['Hirist page', j.hirist_url], ['Glassdoor page', j.glassdoor_url], ['Company apply page', j.external_apply_url]]
     .filter(([, u], i, all) => u && all.findIndex(([, x]) => x === u) === i);
-  const extra = MORE.filter(([id, , key]) => !/_url$/.test(id) && !['key_skills', 'apply_type'].includes(id) && j[key || id] != null && j[key || id] !== '');
+  const extra = MORE.filter(([id, , key]) => !/_url$/.test(id) && !['key_skills', 'apply_type', 'matched_skills', 'missing_skills'].includes(id) && j[key || id] != null && j[key || id] !== '');
   return html`<aside className="drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title">
     <div className="drawer-head">
       <div className="grow">
@@ -178,6 +190,7 @@ function Drawer({ j, onClose, onToggle, onApply, onDelete }) {
         <dt>Location</dt><dd>${j.location || '—'}</dd>
         <dt>Source</dt><dd>${siteName(j.source)}${j.apply_type ? html` <span className="muted">· ${applyInfo(j).label}</span>` : null}</dd>
         <dt>List</dt><dd>${j.list ? html`<a href=${`#/jobs?list=${encodeURIComponent(j.list)}`}>${j.list}</a>` : '—'}</dd>
+        ${j.match_score != null ? html`<dt>Skill match</dt><dd><span className="num">${j.match_score}%</span>${j.matched_skills ? html` <span className="muted">· names ${j.matched_skills}</span>` : null}${j.missing_skills ? html`<div className="muted small">Missing: ${j.missing_skills}</div>` : null}</dd>` : null}
       </dl>
       <h3>Technologies</h3>
       ${groups.every(([, t]) => !t.length) ? html`<p className="muted">None found in the job text.</p>` : groups.filter(([, t]) => t.length).map(([g, t]) => html`<div key=${g} className="tech-group"><div className="small muted">${g}</div><div className="chips">${t.map((x) => html`<span key=${x} className=${`chip ${isMine(mine, x) ? 'mine' : ''}`}>${x}</span>`)}</div></div>`)}
@@ -222,7 +235,7 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
   const counts = useMemo(() => Object.fromEntries(TABS.map(([t, , f]) => [t, base.filter(f).length])), [base]);
   const rows = useMemo(() => {
     const f = TABS.find(([t]) => t === tab)[2];
-    const col = COLUMNS.find((c) => c.id === sort.key) || COLUMNS.find((c) => c.id === 'posted');
+    const col = COLUMNS.find((c) => c.id === sort.key && c.sort) || COLUMNS.find((c) => c.id === 'posted'); // a saved sort on a column that cannot sort falls back to Posted
     const val = sort.key === 'job' ? (j) => `${j.title} ${j.company}`.toLowerCase() : (j) => { const v = col.sort(j); return v == null || v === '' ? null : typeof v === 'string' ? v.toLowerCase() : v; };
     return base.filter(f).map((j) => [j, val(j)]).sort(([, x], [, y]) => (x === y ? 0 : x == null ? 1 : y == null ? -1 : (x < y ? -1 : 1) * (sort.desc ? -1 : 1))).map(([j]) => j);
   }, [base, tab, sort]);
@@ -249,7 +262,10 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
 
   // selection
   const visibleKeys = rows.map((j) => j.key);
-  const chosen = jobs.filter((j) => selected.has(j.key));
+  // Bulk actions change only the selected rows you can see; rows hidden by a filter or tab are left alone.
+  const chosen = rows.filter((j) => selected.has(j.key));
+  const hiddenChosen = selected.size - chosen.length;
+  const bulk = async (applied) => { if (await onBulk(chosen, applied)) setSelected(new Set()); };
   const allOn = visibleKeys.length > 0 && visibleKeys.every((k) => selected.has(k));
   const toggleAll = () => setSelected(allOn ? new Set([...selected].filter((k) => !visibleKeys.includes(k))) : new Set([...selected, ...visibleKeys]));
   const toggleOne = (k) => { const n = new Set(selected); if (n.has(k)) n.delete(k); else n.add(k); setSelected(n); };
@@ -360,12 +376,12 @@ export function JobsPage({ jobs, loaded, params, lists, seen, onToggle, onApply,
     </div>
     ${chips.length ? html`<div className="chips-row" aria-label="Active filters">${chips.map(([k, label]) => html`<span key=${k} className="filter-chip">${label}<button type="button" onClick=${() => set(k, undefined)} aria-label=${`Remove filter: ${label}`}><${Icon} name="close" size=${12} /></button></span>`)}<button type="button" className="btn-text" onClick=${clearFilters}>Clear filters</button></div>` : null}
     ${selected.size ? html`<div className="bulkbar" role="region" aria-label="Selected jobs">
-      <span className="num"><b>${selected.size}</b> selected</span>
-      <button type="button" className="btn btn-sm" onClick=${() => onBulk(chosen, true)}>Mark applied</button>
-      <button type="button" className="btn btn-sm" onClick=${() => onBulk(chosen, false)}>Mark not applied</button>
-      <button type="button" className="btn btn-sm" onClick=${() => exportCsv(chosen, 'selected-jobs')}>Export selected (CSV)</button>
+      <span className="num"><b>${chosen.length}</b> selected${hiddenChosen ? html` <span className="muted">(${hiddenChosen} more hidden by the filters: not changed)</span>` : null}</span>
+      <button type="button" className="btn btn-sm" disabled=${!chosen.length} onClick=${() => bulk(true)}>Mark applied</button>
+      <button type="button" className="btn btn-sm" disabled=${!chosen.length} onClick=${() => bulk(false)}>Mark not applied</button>
+      <button type="button" className="btn btn-sm" disabled=${!chosen.length} onClick=${() => exportCsv(chosen, 'selected-jobs')}>Export selected (CSV)</button>
       <button type="button" className="btn-text" onClick=${() => setSelected(new Set())}>Clear selection</button>
-      <button type="button" className="btn btn-sm btn-danger bulk-delete" onClick=${() => askDelete(chosen)}><${Icon} name="trash" size=${14} />Delete selected</button>
+      <button type="button" className="btn btn-sm btn-danger bulk-delete" disabled=${!chosen.length} onClick=${() => askDelete(chosen)}><${Icon} name="trash" size=${14} />Delete selected</button>
     </div>` : null}
     ${body}
     ${open ? html`<${Drawer} j=${open} onClose=${closeJob} onToggle=${onToggle} onApply=${onApply} onDelete=${askDelete} />` : null}

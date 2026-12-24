@@ -46,7 +46,7 @@ async function ask(page, address) {
 // Hirist matches any single word: "laravel developer" returns every developer job.
 // "developer" and "programmer" are therefore left out when another word remains.
 function searchWords(keywords) {
-  const short = keywords.replace(/\b(developers?|programmers?)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const short = keywords.replace(/,/g, ' ').replace(/\b(developers?|programmers?)\b/gi, ' ').replace(/\s+/g, ' ').trim(); // "PHP, Laravel" is searched as before: PHP Laravel
   return short || keywords;
 }
 
@@ -90,7 +90,8 @@ async function collect(browser, q, opts, isKnown) {
   const isNew = (d) => !isKnown(`hirist:${d.id}`);
   const all = await searchAll((address) => ask(page, address), { words, days, maxPages: config.maxPages, enough: opts.max, wanted: (d) => fits(d) && isNew(d) });
   const right = all.filter(fits);
-  const cards = right.filter(isNew).slice(0, opts.max).map((d) => ({ key: `hirist:${d.id}`, id: String(d.id), url: hiristUrl(d), item: d }));
+  const cards = right.filter(isNew).slice(0, opts.max).map((d) => ({ key: `hirist:${d.id}`, id: String(d.id), url: hiristUrl(d), item: d,
+    title: String(d.title || d.jobdesignation || ''), text: (d.tags || []).map((t) => t.name).filter(Boolean).join(', ') }));
   return { total: right.length, cards, session: page };
 }
 
@@ -157,6 +158,7 @@ function toHiristRow({ d, item, status, external = null, now = Date.now() }) {
       scraped_at: new Date(now).toISOString(),
     },
     raw: { api: d || null, item: item || null, external },
+    text: [skills.join(', '), description, sameJob.description].filter(Boolean).join('\n'), // for the skill check
   };
 }
 

@@ -124,7 +124,9 @@ function App() {
     if (ok) toast({ tone: 'ok', key: `applied-${j.key}`, text: applied ? `Marked “${j.title}” as applied.` : `“${j.title}” is no longer marked applied.`, timeout: 3000 });
   };
   const onBulk = async (list, applied) => {
-    if (await setApplied(list, applied, loadJobs)) toast({ tone: 'ok', text: `${list.length} job${list.length === 1 ? '' : 's'} marked ${applied ? 'applied' : 'not applied'}.` });
+    const ok = await setApplied(list, applied, loadJobs);
+    if (ok) toast({ tone: 'ok', text: `${list.length} job${list.length === 1 ? '' : 's'} marked ${applied ? 'applied' : 'not applied'}.` });
+    return ok;
   };
   // Opening an Apply link asks afterwards; nothing is marked by itself.
   const onApply = (j) => {

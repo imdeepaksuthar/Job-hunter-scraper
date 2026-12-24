@@ -17,7 +17,7 @@
     "worker": "node worker.js",
     "add": "node add-links.js",
     "export": "node export-sheet.js",
-    "test": "node test/run.js && node test/naukri.js && node test/indeed.js && node test/hirist.js && node test/pace.js && node test/start-search.js && node test/by-hand.js && node test/profile.js && node test/query.js && node test/speed.js && node test/glassdoor.js && node test/glassdoor-run.js"
+    "test": "node test/run.js && node test/naukri.js && node test/indeed.js && node test/hirist.js && node test/pace.js && node test/start-search.js && node test/by-hand.js && node test/profile.js && node test/query.js && node test/speed.js && node test/match.js && node test/glassdoor.js && node test/glassdoor-run.js"
   },
   "dependencies": {
     "puppeteer": "^23.0.0"

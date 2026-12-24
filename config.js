@@ -28,14 +28,20 @@ module.exports = {
   glassdoor: {
     maxJobPages: 25, // job pages opened per run (--max can lower it)
     loadMore: 0, // "Load more" clicks on the search page, 30 more jobs each (--load-more N)
-    mustMatch: /\b(laravel|php)\b/i, // kept only when the title, description or skills match
+    mustMatch: /\b(laravel|php)\b/i, // only for a search that names no known skill: then kept only when title, description or skills match
     delayMs: [6000, 12000], // random wait between two Glassdoor pages, shared by all terminals
     retryWaitsMs: [10000, 20000], // waits before the 2nd and 3rd try of a page that failed to load
     profileDir: 'glassdoor-profile', // your own browser profile for Glassdoor (npm run glassdoor:login)
     jobPagePauseHours: 24, // after Glassdoor refuses a job page, searches save only what the search page shows for this long
     sitePauseMinutes: 60, // after it refuses robots.txt or the search page, Glassdoor searches do not start for this long
   },
-  // Extra technologies for Naukri, Indeed, Hirist and Glassdoor jobs: { 'Name in the table': ['text to find', ...] }.
+  // The skill check: the sites also return loosely related jobs, so each job's title, skills and description are
+  // checked against the technologies in the search text ("Laravel PHP CSS" -> Laravel, PHP, CSS).
+  match: {
+    mode: 'most', // most: at least half of them, or one in the job title | any: one of them | all: every one | off: keep all
+    readFactor: 2, // to save --max matching jobs, look at up to this many times as many (Glassdoor keeps its own page limit)
+  },
+  // Extra technologies for the Naukri, Indeed, Hirist and Glassdoor columns, and for every site's skill check: { 'Name in the table': ['text to find', ...] }.
   // Text with a capital letter is matched exactly as written; the rest in any case.
   extraTech: { frontend: {}, backend: {}, tools: {} },
 };

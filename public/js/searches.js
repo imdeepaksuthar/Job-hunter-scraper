@@ -8,15 +8,21 @@ import { readQuery, writeQuery, WINDOWS, hasTerm, addTerm, dropTerm, badTerm } f
 // ---------- New search (a panel opened from the top bar on every page) ----------
 
 export function NewSearchPanel({ lists, onClose, profile }) {
-  // Sites: what you used last time; the first time, the sites chosen in Settings.
-  const mySites = profile && profile.sites && profile.sites.length ? Object.fromEntries(SITES.map(([s]) => [s, profile.sites.includes(s)])) : { linkedin: true, naukri: true };
-  const [f, setF] = useState(() => ({ query: '', ...mySites, list: '', max: '10', ...LS.get('search', {}) }));
+  // Sites: only the ones turned on in Settings (all of them while none is chosen there), each ticked when the panel opens.
+  // Untick one for a single search; the next search starts from Settings again.
+  const mySites = profile && profile.sites && profile.sites.length ? profile.sites : null;
+  const shown = mySites ? SITES.filter(([s]) => mySites.includes(s)) : SITES;
+  const ticks = () => Object.fromEntries(SITES.map(([s]) => [s, shown.some(([x]) => x === s)]));
+  const withoutSites = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !SITES.some(([s]) => s === k)));
+  const [f, setF] = useState(() => ({ query: '', list: '', max: '10', match: 'most', ...withoutSites(LS.get('search', {})), ...ticks() }));
+  const siteKey = shown.map(([s]) => s).join(',');
+  useEffect(() => { setF((old) => ({ ...old, ...ticks() })); }, [siteKey]); // Settings changed while the panel was open
   const saved = profile && profile.searches ? profile.searches : [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const first = useRef(null);
   const back = useRef(document.activeElement);
-  const set = (k, v) => { const n = { ...f, [k]: v }; setF(n); LS.set('search', n); };
+  const set = (k, v) => { const n = { ...f, [k]: v }; setF(n); LS.set('search', withoutSites(n)); };
   const close = () => { onClose(); setTimeout(() => back.current && back.current.focus && back.current.focus(), 0); };
   useEffect(() => { first.current && first.current.focus(); }, []);
   // Esc closes the panel even when focus has left it (for example after Start was disabled while waiting).
@@ -55,9 +61,18 @@ export function NewSearchPanel({ lists, onClose, profile }) {
     close();
     go('searches');
   };
-  const noSite = !SITES.some(([s]) => f[s]);
+  const noSite = !shown.some(([s]) => f[s]);
   const q = f.query.trim();
-  const noWords = !!q && !readQuery(q).keywords; // only a place or a time: the sites need a job or skill
+  const keywords = readQuery(q).keywords;
+  const noWords = !!q && !keywords; // only a place or a time: the sites need a job or skill
+  // What the skill check will look for in each job (read by the server, the same way the searches read it).
+  const [check, setCheck] = useState(null);
+  useEffect(() => {
+    if (!keywords) { setCheck(null); return undefined; }
+    let live = true;
+    const t = setTimeout(() => api('/api/match/preview', { keywords, mode: f.match }).then((r) => { if (live) setCheck(r.error ? null : r); }).catch(() => live && setCheck(null)), 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [keywords, f.match]);
   return html`<div className="overlay" onMouseDown=${(e) => { if (e.target === e.currentTarget) close(); }}>
     <form className="panel" role="dialog" aria-modal="true" aria-labelledby="ns-title" onSubmit=${start} onKeyDown=${onKey}>
       <div className="panel-head"><h2 id="ns-title">New search</h2><button type="button" className="btn btn-icon" onClick=${close} aria-label="Close"><${Icon} name="close" /></button></div>
@@ -69,8 +84,19 @@ export function NewSearchPanel({ lists, onClose, profile }) {
             : html`<div className="help">Tip: save searches you use often in <a href="#/settings" onClick=${close}>Settings</a>.</div>`}</div>
         <${Refine} query=${f.query} onChange=${(v) => set('query', v)} profile=${profile} onManage=${() => { onClose(); go('settings', { focus: 'keywords' }); setTimeout(() => { const el = document.getElementById('set-keywords'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 60); }} />
         <fieldset className="field"><legend>Sites</legend>
-          <div className="row">${SITES.map(([s, name]) => html`<label key=${s} className="check"><input type="checkbox" checked=${!!f[s]} onChange=${(e) => set(s, e.target.checked)} /> ${name}</label>`)}</div>
-          ${noSite ? html`<div className="help warn-text">Choose at least one site.</div>` : null}</fieldset>
+          <div className="row">${shown.map(([s, name]) => html`<label key=${s} className="check"><input type="checkbox" checked=${!!f[s]} onChange=${(e) => set(s, e.target.checked)} /> ${name}</label>`)}</div>
+          ${noSite ? html`<div className="help warn-text">Choose at least one site.</div>` : null}
+          <div className="help">${mySites ? `The ${shown.length === 1 ? 'site' : 'sites'} turned on in Settings.` : 'All sites: choose yours in Settings.'} <a href="#/settings?focus=sites" onClick=${(e) => { e.preventDefault(); onClose(); go('settings', { focus: 'sites' }); setTimeout(() => { const el = document.getElementById('set-sites'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 60); }}>Change sites</a></div></fieldset>
+        <div className="field"><label htmlFor="ns-match">Keep jobs that name</label>
+          <select id="ns-match" value=${f.match || 'most'} onChange=${(e) => set('match', e.target.value)} aria-describedby="ns-match-help">
+            <option value="most">Most of the skills, or one in the job title (recommended)</option>
+            <option value="any">Any one of the skills</option>
+            <option value="all">Every skill</option>
+            <option value="off">Anything: keep every job the site shows</option>
+          </select>
+          <div id="ns-match-help" className=${`help ${check && !check.skills.length && f.match !== 'off' ? 'warn-text' : ''}`}>${!check ? 'The sites also show loosely related jobs; each job’s title, skills and description are checked against the skills in your search text.'
+            : !check.skills.length && f.match !== 'off' ? 'No known skill in the search text, so every job the site shows is kept. Add a skill such as Laravel or PHP.'
+            : html`${check.text.charAt(0).toUpperCase()}${check.text.slice(1)}${f.match !== 'off' ? ` Max jobs counts these; up to ${check.readFactor}× as many are opened to find them (Glassdoor keeps its own page limit).` : ''}`}</div></div>
         <div className="grid2">
           <div className="field"><label htmlFor="ns-list">List name</label><input id="ns-list" type="text" list="ns-lists" value=${f.list} onInput=${(e) => set('list', e.target.value)} placeholder="batch8" />
             <datalist id="ns-lists">${Object.keys(lists).map((l) => html`<option key=${l} value=${l} />`)}</datalist></div>
@@ -82,7 +108,7 @@ export function NewSearchPanel({ lists, onClose, profile }) {
           <span className="help">Opens a terminal window on this computer.</span></div>
         <div className="divider"></div>
         <div className="field"><div className="label">Or search yourself in your browser</div>
-          <div className="row">${SITES.map(([s, name]) => html`<a key=${s} className="btn btn-sm" href=${q || s === 'hirist' ? `/open/${s}?q=${encodeURIComponent(q)}` : undefined} aria-disabled=${!q && s !== 'hirist'} target="_blank" rel="noopener noreferrer">${name} <${Icon} name="external" size=${12} /></a>`)}</div>
+          <div className="row">${shown.map(([s, name]) => html`<a key=${s} className="btn btn-sm" href=${q || s === 'hirist' ? `/open/${s}?q=${encodeURIComponent(q)}` : undefined} aria-disabled=${!q && s !== 'hirist'} target="_blank" rel="noopener noreferrer">${name} <${Icon} name="external" size=${12} /></a>`)}</div>
           <div className="help">Found a job there? Add it with <a href="#/jobs?add=manual" onClick=${close}>Jobs → Add jobs</a>.</div></div>
       </div>
     </form>
@@ -98,13 +124,14 @@ function Refine({ query, onChange, profile, onManage }) {
   const seen = new Set();
   const tech = (profile && profile.keywords ? profile.keywords : []).filter((t) => { const k = t.toLowerCase(); if (seen.has(k) || badTerm(t)) return false; seen.add(k); return true; });
   const update = (p) => onChange(writeQuery({ ...parts, ...p }));
-  const toggle = (t) => update({ keywords: hasTerm(parts.keywords, t) ? dropTerm(parts.keywords, t) : addTerm(parts.keywords, t) });
+  // Picked skills are written as a comma list: "PHP, Laravel, CSS jobs in india…"
+  const toggle = (t) => update({ keywords: hasTerm(parts.keywords, t) ? dropTerm(parts.keywords, t, tech) : addTerm(parts.keywords, t, tech) });
   const manage = (e) => { e.preventDefault(); onManage(); };
   const known = WINDOWS.some((w) => w.seconds === (parts.seconds || 0));
   const days = parts.seconds ? Math.ceil(parts.seconds / 86400) : 0;
   return html`<fieldset className="field"><legend>Tech stack</legend>
       ${tech.length ? html`<div className="pills" role="group" aria-describedby="ns-tech-help">${tech.map((t) => { const on = hasTerm(parts.keywords, t); return html`<button key=${t} type="button" className=${`pill ${on ? 'on' : ''}`} aria-pressed=${on} onClick=${() => toggle(t)}>${on ? html`<${Icon} name="check" size=${12} />` : null}${t}</button>`; })}</div>
-        <div id="ns-tech-help" className="help">Each skill you pick narrows the search, so one or two find the most jobs. <a href="#/settings?focus=keywords" onClick=${manage}>Manage in Settings</a></div>`
+        <div id="ns-tech-help" className="help">Sites search for every word; jobs that name too few of these skills are left out (see Keep jobs below). <a href="#/settings?focus=keywords" onClick=${manage}>Manage in Settings</a></div>`
       : html`<div className="empty-tech"><span className="muted">No tech stack yet.</span> <a href="#/settings?focus=keywords" onClick=${manage}>Add your skills in Settings</a><span className="muted">; they show here as one-click choices.</span></div>`}</fieldset>
     <div className="grid2">
       <div className="field"><label htmlFor="ns-loc">Location</label><input id="ns-loc" type="text" list="ns-places" value=${locDraft ?? parts.location} placeholder="Any place"
@@ -112,7 +139,7 @@ function Refine({ query, onChange, profile, onManage }) {
         <datalist id="ns-places">${places.map((x) => html`<option key=${x} value=${x} />`)}</datalist></div>
       <div className="field"><label htmlFor="ns-when">Posted within</label><select id="ns-when" value=${known ? String(parts.seconds || 0) : 'typed'} onChange=${(e) => update({ seconds: Number(e.target.value) || null })} aria-describedby="ns-when-help">
           ${WINDOWS.map((w) => html`<option key=${w.seconds} value=${String(w.seconds)}>${w.label}</option>`)}
-          ${known ? null : html`<option value="typed" disabled>As typed: last ${days} day${days === 1 ? '' : 's'}</option>`}</select>
+          ${known ? null : html`<option value="typed" disabled>As typed: last ${parts.seconds && parts.seconds < 86400 ? `${Math.round(parts.seconds / 3600) || 1} hour${Math.round(parts.seconds / 3600) > 1 ? 's' : ''}` : `${days} day${days === 1 ? '' : 's'}`}</option>`}</select>
         <div id="ns-when-help" className="help">${!known && days && ![1, 3, 7, 15, 30].includes(days) ? ([1, 3, 7, 15, 30].find((d) => d >= days) ? `Naukri rounds this up to ${[1, 3, 7, 15, 30].find((d) => d >= days)} days.` : 'Naukri cannot go past 30 days, so there it shows jobs of any age.') : 'How long ago the job was posted.'}</div></div>
     </div>`;
 }
